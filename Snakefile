@@ -129,7 +129,7 @@ config['samples_file'] = config_parser['paths'].get('samples_file', 'samples.csv
 config['fungus'] = config_parser.getboolean('PARAMS', 'fungus', fallback=False)
 config['min_contig'] = config_parser.getint('PARAMS', 'min_contig', fallback=10000)
 _container_defaults = {
-    'braker3_image':   'docker://teambraker/braker3:v3.1.3',
+    'braker3_image':   'docker://teambraker/braker3:v3.1.4',
     'minimap2_image':  'docker://katharinahoff/minimap-minisplice:v0.1',
     'minisplice_image':'docker://katharinahoff/minimap-minisplice:v0.1',
     'red_image':       'docker://quay.io/biocontainers/red:2018.09.10--h9948957_3',
