@@ -198,8 +198,10 @@ rule run_masking:
             fi
         done
 
-        # Concatenate all masked chunks into final output
-        cat genome.split.*.fa.combined.masked > genome.fa.combined.masked 2>> "$LOG_ABS"
+        # Concatenate all masked chunks into final output, in numeric chunk
+        # order so that the sequences keep the order of the input genome
+        # (the glob alone sorts genome.split.10 before genome.split.2)
+        ls genome.split.*.fa.combined.masked | sort -t. -k3,3n | xargs cat > genome.fa.combined.masked 2>> "$LOG_ABS"
 
         N_TRF=$(cat genome.split.*.fa.2.7.7.80.10.50.500.dat.raw.gff.sorted.merged.gff 2>/dev/null | wc -l || echo 0)
         echo "[INFO] TRF found $N_TRF tandem repeat regions" >> "$LOG_ABS"
