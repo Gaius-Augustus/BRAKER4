@@ -7,12 +7,20 @@ For each gene/transcript in the GTF, counts how many introns and exons
 are supported by hints from the hintsfile, split by evidence source
 (RNA-Seq vs protein).
 
-Hint source mapping:
-  E = RNA-Seq (bam2hints, intron hints)
-  P = protein (ProtHint)
-  M = manual/compleasm
-  W = wiggle (coverage)
-  C = combined (ETP)
+Hint source mapping (src= attribute, source column in parentheses):
+  E = RNA-Seq or IsoSeq introns (b2h)                  -> RNA-Seq
+  W = RNA-Seq coverage                                 -> RNA-Seq
+  P = protein hints (ProtHint)                         -> protein
+  C = chained protein hints, one grp= per protein
+      chain (ProtHint)                                 -> protein
+  M = high-confidence protein hints (ProtHint) or
+      compleasm hints (c2h)                            -> protein
+  M with any other source column                       -> other
+
+The hintsfiles BRAKER writes contain RNA-Seq evidence only as intron
+hints, so there is no RNA-Seq support at exon level to count. When the
+hintsfile has no hints of an evidence type at intron or exon level, the
+columns for that type and level are NA rather than 0.
 
 Output: TSV with per-transcript support statistics.
 
@@ -27,22 +35,39 @@ from collections import defaultdict
 from intervaltree import IntervalTree
 
 
-def parse_hints(hints_file):
-    """Parse hints file into interval trees by (chrom, feature_type, source_class).
+RNASEQ_SOURCES = {'E', 'W'}
+PROTEIN_SOURCES = {'P', 'C'}
+# Source-column values of src=M hints that come from protein evidence
+PROTEIN_M_TOOLS = {'ProtHint', 'c2h'}
 
-    Returns dict: (chrom,) -> IntervalTree of (start, end, source_class)
-    where source_class is 'rnaseq', 'protein', or 'other'.
+
+def classify_hint(tool, src):
+    """Return 'rnaseq', 'protein' or 'other' for a hint's source column and src= value."""
+    if src in RNASEQ_SOURCES:
+        return 'rnaseq'
+    if src in PROTEIN_SOURCES:
+        return 'protein'
+    if src == 'M' and tool in PROTEIN_M_TOOLS:
+        return 'protein'
+    return 'other'
+
+
+def parse_hints(hints_file):
+    """Parse hints file into interval trees of intron and exon-level hints.
+
+    Returns (intron_hints, exon_hints, present):
+      intron_hints, exon_hints: chrom -> IntervalTree of (start, end + 1, source_class)
+        where source_class is 'rnaseq', 'protein', or 'other'
+      present: set of (level, source_class) pairs found in the file,
+        level being 'intron' or 'exon'
     """
     # Intron hints indexed by chrom
     intron_hints = defaultdict(IntervalTree)
     # Exon-like hints (exonpart, CDSpart, ep) indexed by chrom
     exon_hints = defaultdict(IntervalTree)
+    present = set()
 
     src_pattern = re.compile(r'src=([^;]+)')
-
-    rnaseq_sources = {'E', 'W', 'b2h'}
-    protein_sources = {'P', 'PH'}
-    combined_sources = {'C'}  # ETP combined hints — count as both
 
     with open(hints_file) as f:
         for line in f:
@@ -62,22 +87,17 @@ def parse_hints(hints_file):
             src_match = src_pattern.search(attrs)
             src = src_match.group(1) if src_match else ''
 
-            if src in combined_sources:
-                source_class = 'combined'
-            elif src in rnaseq_sources:
-                source_class = 'rnaseq'
-            elif src in protein_sources:
-                source_class = 'protein'
-            else:
-                source_class = 'other'
+            source_class = classify_hint(fields[1], src)
 
             if feature == 'intron':
                 # Store as exact interval for intron matching
                 intron_hints[chrom].addi(start, end + 1, source_class)
+                present.add(('intron', source_class))
             elif feature in ('exonpart', 'CDSpart', 'ep', 'exon', 'CDS'):
                 exon_hints[chrom].addi(start, end + 1, source_class)
+                present.add(('exon', source_class))
 
-    return intron_hints, exon_hints
+    return intron_hints, exon_hints, present
 
 
 def parse_gtf_transcripts(gtf_file):
@@ -176,9 +196,6 @@ def check_support(intervals, hints_tree, chrom):
                     has_rnaseq = True
                 elif iv.data == 'protein':
                     has_protein = True
-                elif iv.data == 'combined':
-                    has_rnaseq = True
-                    has_protein = True
 
         if has_rnaseq:
             sup_rnaseq += 1
@@ -206,8 +223,8 @@ def check_exon_support(exons, hints_tree, chrom):
     for start, end in exons:
         overlaps = tree.overlap(start, end + 1)
 
-        has_rnaseq = any(iv.data in ('rnaseq', 'combined') for iv in overlaps)
-        has_protein = any(iv.data in ('protein', 'combined') for iv in overlaps)
+        has_rnaseq = any(iv.data == 'rnaseq' for iv in overlaps)
+        has_protein = any(iv.data == 'protein' for iv in overlaps)
 
         if has_rnaseq:
             sup_rnaseq += 1
@@ -231,12 +248,23 @@ def main():
     args = parser.parse_args()
 
     print("Loading hints...", file=sys.stderr)
-    intron_hints, exon_hints = parse_hints(args.hints)
+    intron_hints, exon_hints, present = parse_hints(args.hints)
+    # Evidence types without any hint at a level get NA columns at that level
+    avail_i_rna = ('intron', 'rnaseq') in present
+    avail_i_prot = ('intron', 'protein') in present
+    avail_e_rna = ('exon', 'rnaseq') in present
+    avail_e_prot = ('exon', 'protein') in present
 
     print("Parsing gene structures...", file=sys.stderr)
     transcripts = parse_gtf_transcripts(args.gtf)
 
     print(f"Computing support for {len(transcripts)} transcripts...", file=sys.stderr)
+
+    def count_cols(n, total, available):
+        """Count and percentage columns of one transcript, NA when the evidence type is absent."""
+        if not available:
+            return "NA", "NA"
+        return n, (f"{100 * n / total:.1f}" if total > 0 else "NA")
 
     # Collect per-transcript rows and accumulate totals
     rows = []
@@ -261,18 +289,15 @@ def main():
         n_exons, sup_e_rna, sup_e_prot, sup_e_any = check_exon_support(
             exons, exon_hints, chrom)
 
-        frac = f"{sup_i_any / n_introns:.3f}" if n_introns > 0 else "NA"
-
-        pct_i_rna = f"{100 * sup_i_rna / n_introns:.1f}" if n_introns > 0 else "NA"
-        pct_i_prot = f"{100 * sup_i_prot / n_introns:.1f}" if n_introns > 0 else "NA"
-        pct_i_any = f"{100 * sup_i_any / n_introns:.1f}" if n_introns > 0 else "NA"
-        pct_e_rna = f"{100 * sup_e_rna / n_exons:.1f}" if n_exons > 0 else "NA"
-        pct_e_prot = f"{100 * sup_e_prot / n_exons:.1f}" if n_exons > 0 else "NA"
-        pct_e_any = f"{100 * sup_e_any / n_exons:.1f}" if n_exons > 0 else "NA"
-
         rows.append((gene_id, tx_id, chrom, strand,
-                      n_introns, sup_i_rna, pct_i_rna, sup_i_prot, pct_i_prot, sup_i_any, pct_i_any,
-                      n_exons, sup_e_rna, pct_e_rna, sup_e_prot, pct_e_prot, sup_e_any, pct_e_any))
+                     n_introns,
+                     *count_cols(sup_i_rna, n_introns, avail_i_rna),
+                     *count_cols(sup_i_prot, n_introns, avail_i_prot),
+                     *count_cols(sup_i_any, n_introns, True),
+                     n_exons,
+                     *count_cols(sup_e_rna, n_exons, avail_e_rna),
+                     *count_cols(sup_e_prot, n_exons, avail_e_prot),
+                     *count_cols(sup_e_any, n_exons, True)))
 
         tot_introns += n_introns
         tot_i_rna += sup_i_rna
@@ -295,6 +320,11 @@ def main():
     def pct(num, denom):
         return f"{100 * num / denom:.1f}%" if denom > 0 else "NA"
 
+    def supported_line(label, num, denom, available, level):
+        if not available:
+            return f"#   Supported by {label}: NA (the hintsfile has no {label} hints for {level})\n"
+        return f"#   Supported by {label}: {num} ({pct(num, denom)})\n"
+
     with open(args.output, 'w') as out:
         # Summary header
         out.write(f"# Gene support summary\n")
@@ -304,13 +334,13 @@ def main():
         out.write(f"#   Some introns supported: {n_tx_any_intron_supported} ({pct(n_tx_any_intron_supported, n_tx)})\n")
         out.write(f"#   No intron support: {n_tx_no_intron_support} ({pct(n_tx_no_intron_support, n_tx)})\n")
         out.write(f"# Introns: {tot_introns}\n")
-        out.write(f"#   Supported by RNA-Seq: {tot_i_rna} ({pct(tot_i_rna, tot_introns)})\n")
-        out.write(f"#   Supported by protein: {tot_i_prot} ({pct(tot_i_prot, tot_introns)})\n")
-        out.write(f"#   Supported by any: {tot_i_any} ({pct(tot_i_any, tot_introns)})\n")
+        out.write(supported_line("RNA-Seq", tot_i_rna, tot_introns, avail_i_rna, "introns"))
+        out.write(supported_line("protein", tot_i_prot, tot_introns, avail_i_prot, "introns"))
+        out.write(supported_line("any", tot_i_any, tot_introns, True, "introns"))
         out.write(f"# Exons: {tot_exons}\n")
-        out.write(f"#   Supported by RNA-Seq: {tot_e_rna} ({pct(tot_e_rna, tot_exons)})\n")
-        out.write(f"#   Supported by protein: {tot_e_prot} ({pct(tot_e_prot, tot_exons)})\n")
-        out.write(f"#   Supported by any: {tot_e_any} ({pct(tot_e_any, tot_exons)})\n")
+        out.write(supported_line("RNA-Seq", tot_e_rna, tot_exons, avail_e_rna, "exons"))
+        out.write(supported_line("protein", tot_e_prot, tot_exons, avail_e_prot, "exons"))
+        out.write(supported_line("any", tot_e_any, tot_exons, True, "exons"))
 
         # Column header
         out.write("gene_id\ttranscript_id\tchrom\tstrand\t"
