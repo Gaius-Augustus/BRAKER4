@@ -1,6 +1,12 @@
 executor: slurm
 use-singularity: true
 singularity-args: '--no-mount resolv-conf -B /home --env "PREPEND_PATH=/opt/conda/bin"'
+# Seconds Snakemake waits for a job's output files to appear after the job
+# has finished. On shared file systems (NFS, Lustre, GPFS) files written on a
+# compute node can take a while to become visible on the node that runs
+# Snakemake; with the default of 5 s such jobs are reported as failed with
+# MissingOutputException. Runs with many genomes are hit most often.
+latency-wait: 120
 # Cluster-specific SLURM directives (uncomment and adjust as needed).
 # slurm_account and slurm_qos are recognized by snakemake-executor-plugin-slurm
 # and translate to #SBATCH --account / #SBATCH --qos in every submitted job.
