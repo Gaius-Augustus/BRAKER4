@@ -33,9 +33,9 @@ def _get_etp_bam_files(wildcards):
     for bid in get_bam_ids(sample):
         bams.append(f"output/{sample}/bam_sorted/{bid}.sorted.bam")
     for sid in get_sra_ids(sample):
-        bams.append(f"output/{sample}/hisat2_aligned/{sid}.sorted.bam")
+        bams.append(aligned_bam(sample, sid))
     for fid in get_fastq_ids(sample):
-        bams.append(hisat2_bam(sample, fid))
+        bams.append(aligned_bam(sample, fid))
     for vid in get_varus_ids(sample):
         bams.append(f"output/{sample}/varus/{vid}.sorted.bam")
 

@@ -349,6 +349,7 @@ Consult your HPC administrator if Singularity is not available. BRAKER4 will aut
 | Infernal | `quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2` | 28 MB | Rfam scan for snoRNA/snRNA/miRNA (only when `run_ncrna = 1`) |
 | FEELnc | `quay.io/biocontainers/feelnc:0.2--pl526_0` | 323 MB | lncRNA prediction (only when `run_ncrna = 1` and transcript evidence is present) |
 | gffcompare | `quay.io/biocontainers/gffcompare:0.12.6--h9f5acd7_1` | 11 MB | Evaluation against a reference annotation (only when `reference_gtf` is set) |
+| rustar + samtools | `gaiusaugustus/rustar:0.2.0-32fbbc1` | 35 MB | rustar-aligner 0.2.0 (commit 32fbbc1, a Rust reimplementation of STAR) and samtools 1.21, for the alignment of FASTQ and SRA reads (only when `rnaseq_aligner = rustar`). Built from [containers/rustar/](containers/rustar/) |
 | FANTASIA-Lite | `katharinahoff/fantasia_for_brain:lite.v1.0.0` | ~6 GB | Functional GO annotation via ProtT5 protein language model embeddings (optional, only when `fantasia.enable = 1`; GPU, or CPU with `device = cpu`; see `run_fantasia` warning below) |
 
 A full BRAKER4 container cache is **roughly 10 GB** on disk if every optional feature is enabled. A minimal ES-mode run without ncRNA, masking, OMArk, IsoSeq, VARUS, or gffcompare only needs the main BRAKER, BUSCO, and AGAT containers (~3.6 GB).
@@ -402,6 +403,7 @@ G = genome FASTA, P = protein FASTA, B = RNA-Seq BAMs, H = hints file. NEED is t
 | `run_compleasm` | compleasm work dir | `summary.txt` | 5 x G + 5 |
 | `run_varus` | pyVARUS index, batches, BAMs | sorted BAM and `.csi`, `Coverage.csv`, `RunStatistics.csv`, `introns.gff` | 10 x G + 55 |
 | `hisat2_align`, `hisat2_align_single` | sorted BAM, sort chunks | BAM and `.csi` | 2 x FASTQ + 5 |
+| `rustar_align` (`rnaseq_aligner = rustar`) | BAM sort bins, two-pass index, sorted BAM | BAM and `.csi` | 2 x FASTQ + 5 |
 | `check_bam_sorted`, `check_isoseq_bam` | sorted BAM, sort chunks (only when the BAM needs sorting) | BAM and `.csi` | 2 x B + 5 |
 | `minimap2_isoseq_align` | gzip-compressed SAM | `.sam.gz` | 2 x reads + 5 |
 | `sort_isoseq_sam` | sort chunks, sorted BAM | BAM and `.csi` | 3 x `.sam.gz` + 5 |
@@ -457,7 +459,7 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 | `bam_files` | no | Pre-aligned RNA-Seq BAM file(s) from any spliced aligner (HISAT2, STAR, rustar, ...), colon-separated. Unsorted BAMs are sorted by BRAKER4. Reference names must match the genome FASTA headers. STAR and rustar need `--outSAMstrandField intronMotif` (see [Pre-aligned BAM files](#braker4-with-rna-seq-data-et-mode--braker1-equivalent)). |
 | `fastq_r1` | no | Paired-end RNA-Seq FASTQ R1 file(s), colon-separated. Requires `fastq_r2`. With `varus_fastq = 1` the files must be gzip-compressed (`*.fastq.gz` or `*.fq.gz`). |
 | `fastq_r2` | no | Paired-end RNA-Seq FASTQ R2 file(s), colon-separated. With `varus_fastq = 1` the same rules as for `fastq_r1` apply. |
-| `fastq_single` | no | Single-end RNA-Seq FASTQ file(s), colon-separated, aligned with HISAT2. Optional column, appended after `reference_gtf`. Can be combined with `fastq_r1`/`fastq_r2`. Not with `varus_fastq = 1`. See [Raw single-end FASTQ files](#braker4-with-rna-seq-data-et-mode--braker1-equivalent). |
+| `fastq_single` | no | Single-end RNA-Seq FASTQ file(s), colon-separated, aligned with HISAT2 (or rustar, see [rnaseq_aligner](#rnaseq_aligner)). Optional column, appended after `reference_gtf`. Can be combined with `fastq_r1`/`fastq_r2`. Not with `varus_fastq = 1`. See [Raw single-end FASTQ files](#braker4-with-rna-seq-data-et-mode--braker1-equivalent). |
 | `sra_ids` | no | NCBI SRA accession IDs, colon-separated (e.g. `SRR123456:SRR789012`). Downloaded automatically. |
 | `varus_genus` | no | Genus name for VARUS automatic RNA-Seq selection. Requires `varus_species`. |
 | `varus_species` | no | Species name for VARUS. |
@@ -531,6 +533,7 @@ varus_image = docker://gaiusaugustus/pyvarus:v2.1.3
 trnascan_image = docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0
 feelnc_image = docker://quay.io/biocontainers/feelnc:0.2--pl526_0
 infernal_image = docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2
+rustar_image = docker://gaiusaugustus/rustar:0.2.0-32fbbc1
 
 [PARAMS]
 fungus = 0                          # set to 1 for fungal genomes
@@ -540,6 +543,7 @@ use_varus = 0                       # currently has no effect: VARUS runs when v
 varus_logan = 0                     # set to 1 to run the pyVARUS Logan pre-screen
 varus_fastq = 0                     # set to 1 to let pyVARUS sample reads from the local FASTQ libraries (fastq_r1/fastq_r2)
 varus_max_batches = 1000            # upper bound on the number of 50,000-read-pair batches of one pyVARUS run
+rnaseq_aligner = hisat2             # aligner for FASTQ and SRA reads: "hisat2" (default) or "rustar"
 skip_optimize_augustus = 0          # set to 1 to skip AUGUSTUS optimization (saves time)
 skip_single_exon_downsampling = 0   # set to 1 to disable single-exon training-gene downsampling
 downsampling_lambda = 2             # Poisson lambda for single-exon downsampling (lower = more aggressive)
@@ -716,7 +720,7 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 my_species,genome.fa,,,rnaseq1.bam:rnaseq2.bam,,,,,,,,eukaryota_odb12,
 ```
 
-The BAM files can come from any spliced aligner, for example HISAT2, [STAR](https://github.com/alexdobin/STAR) or [rustar](https://github.com/scverse/rustar-aligner) (a Rust reimplementation of STAR). BRAKER4 aligns FASTQ input with HISAT2 (see below); to use another aligner, run it yourself and give the BAMs here. Build the aligner index from the same genome FASTA that you give BRAKER4, so that the sequence names match.
+The BAM files can come from any spliced aligner, for example HISAT2, [STAR](https://github.com/alexdobin/STAR) or [rustar](https://github.com/scverse/rustar-aligner) (a Rust reimplementation of STAR). BRAKER4 aligns FASTQ input with HISAT2 by default, or with rustar when `rnaseq_aligner = rustar` (see [rnaseq_aligner](#rnaseq_aligner)); to use another aligner or other options, run it yourself and give the BAMs here. Build the aligner index from the same genome FASTA that you give BRAKER4, so that the sequence names match.
 
 BAM files do not have to be coordinate-sorted: BRAKER4 checks this and sorts them if necessary. Spliced reads need the `XS` strand tag (required in ETP and dual mode, see the next paragraph). HISAT2 writes it by default. With STAR or rustar, align with `--outSAMstrandField intronMotif`.
 
@@ -735,7 +739,7 @@ If you have multiple paired-end libraries, separate files with colons. The R1 an
 my_species,genome.fa,,,,lib1_R1.fq.gz:lib2_R1.fq.gz,lib1_R2.fq.gz:lib2_R2.fq.gz,,,,,,eukaryota_odb12,
 ```
 
-BRAKER4 will align each pair to the genome with HISAT2, convert the output to sorted BAM files, and merge the resulting hints.
+BRAKER4 will align each pair to the genome with HISAT2 (default; rustar with `rnaseq_aligner = rustar`), convert the output to sorted BAM files, and merge the resulting hints.
 
 **Raw single-end FASTQ files:**
 
@@ -746,7 +750,7 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 my_species,genome.fa,,,,pe_R1.fq.gz,pe_R2.fq.gz,,,,,,eukaryota_odb12,,se1.fq.gz:se2.fq.gz
 ```
 
-Each single-end file is aligned with HISAT2 (`-U`) into `output/<sample>/hisat2_aligned_se/`. The library name is the file name up to the first `.` (`se1` here). Every FASTQ library of a sample must have its own name; for pairs, the name is the R1 file name without `_R1`, `_1` or `_r1`. With `varus_fastq = 1`, `fastq_single` is refused at startup, because pyVARUS samples read pairs only.
+Each single-end file is aligned with HISAT2 (`-U`) into `output/<sample>/hisat2_aligned_se/` (with `rnaseq_aligner = rustar`: with rustar into `output/<sample>/rustar_aligned/`). The library name is the file name up to the first `.` (`se1` here). Every FASTQ library of a sample must have its own name; for pairs, the name is the R1 file name without `_R1`, `_1` or `_r1`. With `varus_fastq = 1`, `fastq_single` is refused at startup, because pyVARUS samples read pairs only.
 
 **SRA accession IDs:**
 
@@ -755,7 +759,7 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 my_species,genome.fa,,,,,,SRR123456:SRR789012,,,,,eukaryota_odb12,
 ```
 
-BRAKER4 will download the reads using `prefetch` and `fastq-dump`, then align them with HISAT2.
+BRAKER4 will download the reads using `prefetch` and `fastq-dump`, then align them with HISAT2 (default; rustar with `rnaseq_aligner = rustar`).
 
 **Automatic RNA-Seq selection with VARUS:**
 
@@ -988,6 +992,21 @@ Set to `1` to let pyVARUS (>= 2.1.0) sample reads from the local FASTQ libraries
 ### varus_max_batches
 
 Upper bound on the number of batches of one pyVARUS run, for SRA and local sampling alike. Default is `1000`, the pyVARUS default. One batch is 50,000 read pairs, so 1000 batches are at most 50 million read pairs. Can also be set via `BRAKER4_VARUS_MAX_BATCHES`.
+
+### rnaseq_aligner
+
+Aligner for the FASTQ libraries (`fastq_r1`/`fastq_r2`, `fastq_single`) and the SRA runs (`sra_ids`) of every sample: `hisat2` (default) or `rustar`. Can also be set via `BRAKER4_RNASEQ_ALIGNER=rustar`. The setting applies to all samples of a run.
+
+[rustar](https://github.com/scverse/rustar-aligner) is a Rust reimplementation of the STAR aligner (Dobin et al., 2013). BRAKER4 runs it in its own container ([containers/rustar/](containers/rustar/), image `rustar_image` in `[containers]`) at a fixed upstream commit. It builds an index of the masked genome in `output/<sample>/rustar/index/` (`--genomeSAindexNbases` and `--genomeChrBinNbits` are set from the genome size and number of sequences, as the STAR manual advises), aligns every library in two-pass mode (`--twopassMode Basic`: junctions found in a first pass are added to the index for the second pass, per library) with `--outSAMstrandField intronMotif`, and writes `output/<sample>/rustar_aligned/<library>.sorted.bam`. The rustar version goes into `software_versions.tsv` and the methods text of the report.
+
+Things to know before switching:
+
+- **Speed.** On *O. tauri* (13 Mb genome, 2.3 million read pairs, 8 threads) rustar took 6 min 12 s in two-pass mode, HISAT2 55 s (index and alignment, measured 2026-12-02).
+- **Memory.** Index build and alignment need about 10 bytes of RAM per genome base, as STAR does (about 30 GB for a human-sized genome); HISAT2 needs far less. The index rule logs an estimate and warns when it exceeds `mem_of_node`. Large plant genomes may not fit on a node.
+- **Accuracy.** Whether rustar gives better gene predictions than HISAT2 has not been benchmarked in BRAKER4 yet. HISAT2 stays the default until that is done.
+- **VARUS.** Runs with `varus_genus`/`varus_species` or `varus_fastq = 1` are not affected: pyVARUS aligns with its own HISAT2.
+- Unmapped reads are not written to the rustar BAM (HISAT2 writes them), so read counts in the logs differ between the two aligners.
+- Changing the aligner of a finished run makes Snakemake align the reads again and recompute the sample.
 
 ### use_dev_shm
 

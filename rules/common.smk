@@ -181,10 +181,11 @@ def mode_fallback_active(sample):
 # Settings that change what GeneMark can do with the evidence of a sample
 _MODE_FINGERPRINT_KEYS = ("fallback_min_introns", "fungus", "min_contig",
                           "gm_max_intergenic", "translation_table",
-                          "varus_fastq", "varus_max_batches")
+                          "varus_fastq", "varus_max_batches", "rnaseq_aligner")
 # Settings added after the fingerprint existed: left out of it at their
 # default, so that the fingerprint of an older finished run stays the same.
-_MODE_FINGERPRINT_DEFAULTS = {"varus_fastq": False, "varus_max_batches": 1000}
+_MODE_FINGERPRINT_DEFAULTS = {"varus_fastq": False, "varus_max_batches": 1000,
+                              "rnaseq_aligner": "hisat2"}
 # samples.csv columns added after the fingerprint existed: left out of it
 # when empty, so that adding the empty column keeps the old fingerprint.
 _MODE_FINGERPRINT_NEW_COLUMNS = ("fastq_single",)
@@ -657,7 +658,7 @@ def get_fastq_ids(sample):
     Strips extensions and _R1/_1 suffixes to produce a clean ID.
     E.g. reads_R1.fastq.gz -> reads
 
-    These are the libraries that HISAT2 aligns in full: the pairs of
+    These are the libraries that HISAT2 (or rustar, rnaseq_aligner) aligns in full: the pairs of
     fastq_r1/fastq_r2, then the single-end libraries of fastq_single (ID:
     file name up to the first '.'). With [PARAMS] varus_fastq = 1 the pairs
     are left out: they are sampled by pyVARUS and arrive as the one VARUS
@@ -707,11 +708,17 @@ def get_fastq_single(sample, fastq_id):
             return path
     raise ValueError(f"No single-end FASTQ found for fastq_id {fastq_id} in sample {sample}")
 
-def hisat2_bam(sample, align_id):
-    """Sorted BAM that HISAT2 writes for an SRA run or a local FASTQ
-    library: hisat2_aligned/ (rule hisat2_align), single-end libraries of
-    fastq_single in hisat2_aligned_se/ (rule hisat2_align_single). The .csi
-    index has the same path plus '.csi'."""
+def aligned_bam(sample, align_id):
+    """Sorted BAM that the short-read aligner ([PARAMS] rnaseq_aligner)
+    writes for an SRA run or a local FASTQ library. The .csi index has the
+    same path plus '.csi'.
+
+    HISAT2 (default): hisat2_aligned/ (rule hisat2_align), single-end
+    libraries of fastq_single in hisat2_aligned_se/ (rule
+    hisat2_align_single). rustar: rustar_aligned/ for all of them (rule
+    rustar_align; library IDs are unique within a sample)."""
+    if config.get("rnaseq_aligner", "hisat2") == "rustar":
+        return f"output/{sample}/rustar_aligned/{align_id}.sorted.bam"
     if align_id in get_fastq_single_ids(sample):
         return f"output/{sample}/hisat2_aligned_se/{align_id}.sorted.bam"
     return f"output/{sample}/hisat2_aligned/{align_id}.sorted.bam"
@@ -864,7 +871,8 @@ def get_rnaseq_bam(wildcards):
     Routes to the correct BAM path depending on data source:
     - Pre-existing BAM -> output/{sample}/bam_sorted/{id}.sorted.bam
     - SRA or FASTQ -> output/{sample}/hisat2_aligned/{id}.sorted.bam
-      (single-end FASTQ: hisat2_aligned_se/, see hisat2_bam)
+      (single-end FASTQ: hisat2_aligned_se/; with rnaseq_aligner = rustar
+      rustar_aligned/; see aligned_bam)
     - VARUS -> output/{sample}/varus/varus.sorted.bam
     """
     sample = wildcards.sample
@@ -876,7 +884,7 @@ def get_rnaseq_bam(wildcards):
             "csi": f"output/{sample}/bam_sorted/{bam_id}.sorted.bam.csi"
         }
     elif bam_id in get_sra_ids(sample) or bam_id in get_fastq_ids(sample):
-        bam = hisat2_bam(sample, bam_id)
+        bam = aligned_bam(sample, bam_id)
         return {
             "bam": bam,
             "csi": f"{bam}.csi"
@@ -1080,6 +1088,8 @@ VARUS_CONTAINER = config.get("varus_image", "docker://gaiusaugustus/pyvarus:v2.1
 TRNASCAN_CONTAINER = config.get("trnascan_image", "docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0")
 FEELNC_CONTAINER = config.get("feelnc_image", "docker://quay.io/biocontainers/feelnc:0.2--pl526_0")
 INFERNAL_CONTAINER = config.get("infernal_image", "docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2")
+# BRAKER4's own image (containers/rustar/): rustar-aligner at a pinned commit plus samtools
+RUSTAR_CONTAINER = config.get("rustar_image", "docker://gaiusaugustus/rustar:0.2.0-32fbbc1")
 
 # GeneMark-ETP container: the separate braker3:isoseq image is no longer used;
 # all GeneMark-ETP rules (etp, isoseq and dual mode) use BRAKER3_CONTAINER.

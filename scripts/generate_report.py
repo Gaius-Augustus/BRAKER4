@@ -376,9 +376,28 @@ def generate_methods_text(workdir, mode, mode_note=""):
             "Alignments were sorted and indexed with SAMtools (Danecek et al., 2021)."
         )
 
+    # rustar alignment ([PARAMS] rnaseq_aligner = rustar, #115)
+    has_rustar = "rustar-aligner" in recorded_tools or os.path.isdir(os.path.join(d, "rustar_aligned"))
+    if has_rustar:
+        rustar_version = ""
+        if os.path.exists(versions_file):
+            for line in open(versions_file):
+                fields = line.rstrip("\n").split("\t")
+                if len(fields) == 2 and fields[0] == "rustar-aligner":
+                    rustar_version = f" {fields[1]}"
+                    break
+        parts.append(
+            f"Raw RNA-Seq reads were aligned to the genome using rustar-aligner{rustar_version} "
+            "(https://github.com/scverse/rustar-aligner), a reimplementation of "
+            "STAR (Dobin et al., 2013), in two-pass mode (--twopassMode Basic) with "
+            "--outSAMstrandField intronMotif, which adds the XS strand tag to spliced reads. "
+            "rustar-aligner sorted the alignments by coordinate; they were indexed "
+            "with SAMtools (Danecek et al., 2021)."
+        )
+
     # BAM preprocessing (when user provides pre-aligned BAMs without HISAT2)
     has_bam_sorted = os.path.isdir(os.path.join(d, "bam_sorted"))
-    if has_bam_sorted and not has_hisat2:
+    if has_bam_sorted and not (has_hisat2 or has_rustar):
         parts.append(
             "Pre-aligned RNA-Seq BAM files were validated, coordinate-sorted, "
             "and indexed using SAMtools (Danecek et al., 2021)."

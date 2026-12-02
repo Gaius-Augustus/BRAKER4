@@ -1,7 +1,7 @@
 """
 Tests for single-end FASTQ libraries (samples.csv column fastq_single, #72)
 and the soft-masked genome note (#101) in rules/common.smk: data types, IDs,
-BAM paths, mode, validation, mode fingerprint, genome_lowercase_fraction and
+BAM paths (HISAT2 and rustar), mode, validation, mode fingerprint, genome_lowercase_fraction and
 warn_if_genome_looks_masked.
 
 .smk files cannot be imported. The functions are cut out as text (a top-level
@@ -25,7 +25,7 @@ FUNCS = ["detect_data_types", "get_braker_mode", "get_ena_settings",
          "validate_samples", "get_bam_files", "get_bam_ids", "get_sra_ids",
          "get_fastq_pairs", "get_fastq_ids", "get_fastq_r1", "get_fastq_r2",
          "get_fastq_single_files", "get_fastq_single_ids", "get_fastq_single",
-         "hisat2_bam", "get_varus_fastq_pairs", "get_varus_ids",
+         "aligned_bam", "get_varus_fastq_pairs", "get_varus_ids",
          "get_all_rnaseq_ids", "get_rnaseq_bam", "mode_evidence_fingerprint",
          "genome_lowercase_fraction", "warn_if_genome_looks_masked"]
 
@@ -114,15 +114,35 @@ def test_empty_cell_is_no_single():
 
 def test_bam_paths():
     ns = load([row(fastq_single="se.fq.gz", sra_ids="SRR1", **PE)])
-    assert ns["hisat2_bam"]("s", "se") == "output/s/hisat2_aligned_se/se.sorted.bam"
-    assert ns["hisat2_bam"]("s", "pe") == "output/s/hisat2_aligned/pe.sorted.bam"
-    assert ns["hisat2_bam"]("s", "SRR1") == "output/s/hisat2_aligned/SRR1.sorted.bam"
+    assert ns["aligned_bam"]("s", "se") == "output/s/hisat2_aligned_se/se.sorted.bam"
+    assert ns["aligned_bam"]("s", "pe") == "output/s/hisat2_aligned/pe.sorted.bam"
+    assert ns["aligned_bam"]("s", "SRR1") == "output/s/hisat2_aligned/SRR1.sorted.bam"
     w = types.SimpleNamespace(sample="s", bam_id="se")
     assert ns["get_rnaseq_bam"](w) == {
         "bam": "output/s/hisat2_aligned_se/se.sorted.bam",
         "csi": "output/s/hisat2_aligned_se/se.sorted.bam.csi"}
     w = types.SimpleNamespace(sample="s", bam_id="pe")
     assert ns["get_rnaseq_bam"](w)["csi"] == "output/s/hisat2_aligned/pe.sorted.bam.csi"
+
+
+def test_bam_paths_rustar():
+    # rnaseq_aligner = rustar (#115): one directory for all libraries
+    ns = load([row(fastq_single="se.fq.gz", sra_ids="SRR1", **PE)],
+              {"rnaseq_aligner": "rustar"})
+    for lib in ("se", "pe", "SRR1"):
+        assert ns["aligned_bam"]("s", lib) == f"output/s/rustar_aligned/{lib}.sorted.bam"
+    w = types.SimpleNamespace(sample="s", bam_id="se")
+    assert ns["get_rnaseq_bam"](w) == {
+        "bam": "output/s/rustar_aligned/se.sorted.bam",
+        "csi": "output/s/rustar_aligned/se.sorted.bam.csi"}
+
+
+def test_bam_paths_hisat2_explicit_same_as_default():
+    rows = [row(fastq_single="se.fq.gz", sra_ids="SRR1", **PE)]
+    default = load(rows)
+    explicit = load(rows, {"rnaseq_aligner": "hisat2"})
+    for lib in ("se", "pe", "SRR1"):
+        assert default["aligned_bam"]("s", lib) == explicit["aligned_bam"]("s", lib)
 
 
 # ------------------------------------------------------------ duplicate IDs

@@ -46,7 +46,7 @@ config_parser.read(config_ini_path)
 # config.ini. Variables follow the pattern BRAKER4_<SECTION>_<KEY>, except
 # for the well-known SLURM_ARGS keys which use the short BRAKER4_<KEY> form.
 # Anything set in the environment wins over the file.
-for section in ('paths', 'PARAMS', 'SLURM_ARGS', 'fantasia', 'OMARK'):
+for section in ('paths', 'PARAMS', 'SLURM_ARGS', 'fantasia', 'OMARK', 'containers'):
     if not config_parser.has_section(section):
         config_parser.add_section(section)
 
@@ -76,6 +76,7 @@ _env_overrides = {
     'BRAKER4_TRNASCAN_HIGH_CONFIDENCE_FILTER': ('PARAMS', 'trnascan_high_confidence_filter'),
     'BRAKER4_RUN_BEST_BY_COMPLEASM':          ('PARAMS', 'run_best_by_compleasm'),
     'BRAKER4_MASKING_TOOL':                   ('PARAMS', 'masking_tool'),
+    'BRAKER4_RNASEQ_ALIGNER':                 ('PARAMS', 'rnaseq_aligner'),
     'BRAKER4_USE_MINISPLICE':                 ('PARAMS', 'use_minisplice'),
     'BRAKER4_USE_VARUS':                      ('PARAMS', 'use_varus'),
     'BRAKER4_VARUS_LOGAN':                    ('PARAMS', 'varus_logan'),
@@ -102,6 +103,8 @@ _env_overrides = {
     'BRAKER4_FANTASIA_MAX_RUNTIME':           ('fantasia', 'max_runtime'),
     'BRAKER4_FANTASIA_MIN_SCORE':             ('fantasia', 'min_score'),
     'BRAKER4_FANTASIA_ADDITIONAL_PARAMS':     ('fantasia', 'additional_params'),
+    # containers: a local SIF before an image is on the registry (tests)
+    'BRAKER4_RUSTAR_IMAGE':                   ('containers', 'rustar_image'),
 }
 for _env_name, (_section, _key) in _env_overrides.items():
     if _env_name in os.environ:
@@ -143,6 +146,7 @@ _container_defaults = {
     'trnascan_image': 'docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0',
     'feelnc_image': 'docker://quay.io/biocontainers/feelnc:0.2--pl526_0',
     'infernal_image': 'docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2',
+    'rustar_image':   'docker://gaiusaugustus/rustar:0.2.0-32fbbc1',
 }
 for _img_key, _img_default in _container_defaults.items():
     config[_img_key] = config_parser.get('containers', _img_key, fallback=_img_default)
@@ -401,6 +405,17 @@ if config['masking_tool'] not in ('repeatmasker', 'red'):
         f"masking_tool must be 'repeatmasker' or 'red', got '{config['masking_tool']}'"
     )
 
+# Aligner for FASTQ and SRA short reads (#115). hisat2 (default) or rustar
+# (Rust reimplementation of STAR, always two-pass). VARUS runs align with
+# pyVARUS's own HISAT2 and are not affected.
+config['rnaseq_aligner'] = config_parser.get(
+    'PARAMS', 'rnaseq_aligner', fallback='hisat2'
+).strip().lower() or 'hisat2'
+if config['rnaseq_aligner'] not in ('hisat2', 'rustar'):
+    raise ValueError(
+        f"rnaseq_aligner must be 'hisat2' or 'rustar', got '{config['rnaseq_aligner']}'"
+    )
+
 config['use_minisplice'] = config_parser.getboolean(
     'PARAMS', 'use_minisplice', fallback=False
 )
@@ -601,7 +616,10 @@ print("\nIncluding rules based on detected data types:")
 if GLOBAL_DATA_TYPES['has_sra']:
     print("  ✓ SRA download (prefetch + fastq-dump)")
 if GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']:
-    print("  ✓ HISAT2 alignment")
+    if config['rnaseq_aligner'] == 'rustar':
+        print("  ✓ rustar alignment (two-pass)")
+    else:
+        print("  ✓ HISAT2 alignment")
 if GLOBAL_DATA_TYPES['needs_bam_sorting']:
     print("  ✓ BAM sorting and validation")
 if 'et' in _MODES:
@@ -637,9 +655,13 @@ print()
 if GLOBAL_DATA_TYPES['has_sra']:
     include: "rules/preprocessing/download_sra.smk"
 
-# Include HISAT2 alignment rules (for SRA downloads and user-provided FASTQs)
+# Include the alignment rules for SRA downloads and user-provided FASTQs:
+# HISAT2 (default) or rustar ([PARAMS] rnaseq_aligner)
 if GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']:
-    include: "rules/preprocessing/hisat2_align.smk"
+    if config['rnaseq_aligner'] == 'rustar':
+        include: "rules/preprocessing/rustar_align.smk"
+    else:
+        include: "rules/preprocessing/hisat2_align.smk"
 
 # Include minimap2 alignment rules (for unaligned IsoSeq FASTA/FASTQ)
 if GLOBAL_DATA_TYPES['has_isoseq_fastq']:
