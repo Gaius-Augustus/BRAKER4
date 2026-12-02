@@ -14,7 +14,19 @@ rule run_masking:
         marker: Completion marker file
 
     Container:
-        dfam/tetools:latest (contains RepeatModeler and RepeatMasker)
+        TETOOLS_CONTAINER, dfam/tetools (tag pinned in the Snakefile; contains
+        RepeatModeler and RepeatMasker)
+
+    Host environment (#101): Singularity passes the variables of the host
+    into the container, and RepeatModeler takes FAMDB_DIR, RMBLAST_DIR and
+    the other *_DIR settings from the environment before its own
+    configuration. A FAMDB_DIR of a RepeatMasker module on the host made
+    RepeatClassifier stop at the very end of the RepeatModeler run with
+    "Could not determine FamDB version", and no <sample>-families.fa was
+    written. The rule unsets these variables and the host's Python paths,
+    and checks before BuildDatabase that famdb.py of the container reports
+    a Dfam version, so that a broken setup fails in seconds, not after
+    hours of RepeatModeler.
     """
     input:
         genome = lambda wildcards: get_genome(wildcards.sample)
@@ -38,6 +50,16 @@ rule run_masking:
     shell:
         r"""
         set -euo pipefail
+
+        # Use the RepeatModeler/RepeatMasker/FamDB setup of the container,
+        # not settings of the host that Singularity passes through (#101).
+        # These are the environment overrides of RepModelConfig.pm and
+        # RepeatMaskerConfig.pm; none of them is set by the image.
+        unset ABBLAST_DIR CDHIT_DIR CROSSMATCH_DIR FAMDB_DIR GENOMETOOLS_DIR \
+            HMMER_DIR LTR_RETRIEVER_DIR MAFFT_DIR NINJA_DIR RECON_DIR \
+            REPEATAFTERME_DIR REPEATMASKER_DIR RMBLAST_DIR RSCOUT_DIR TRF_DIR \
+            TRF_PRGM UCSCTOOLS_PRGM PYTHONPATH PYTHONHOME
+        export PYTHONNOUSERSITE=1
 
         # Resolve all paths to absolute before cd-ing into workdir
         mkdir -p $(dirname {log})
@@ -71,6 +93,23 @@ rule run_masking:
         cp "$GENOME_ABS" "$WORKDIR/genome.fa"
         cd "$WORKDIR"
 
+        # RepeatClassifier runs "$FAMDB_DIR/famdb.py info" at the end of
+        # RepeatModeler and stops without -families.fa when it reports no
+        # Dfam version (#101). Ask the same famdb.py now. Images whose
+        # RepeatModeler has no FAMDB_DIR setting (dfam/tetools 1.x) skip this.
+        RMOD_DIR=$(dirname "$(readlink -f "$(command -v RepeatModeler)")")
+        FAMDB_CHECK_DIR=$(perl -I"$RMOD_DIR" -MRepModelConfig -e 'RepModelConfig::resolveConfiguration({{}}); print $RepModelConfig::configuration->{{FAMDB_DIR}}->{{value}} // ""' 2>/dev/null || true)
+        if [ -n "$FAMDB_CHECK_DIR" ] && [ -f "$FAMDB_CHECK_DIR/famdb.py" ]; then
+            "$FAMDB_CHECK_DIR/famdb.py" info > famdb_info.txt 2>&1 || true
+            if ! grep -qE '^Version[[:space:]]*:' famdb_info.txt; then
+                echo "[ERROR] $FAMDB_CHECK_DIR/famdb.py info reports no Dfam version, so RepeatClassifier would stop after the whole RepeatModeler run with 'Could not determine FamDB version' (#101). Its output:" >> "$LOG_ABS"
+                cat famdb_info.txt >> "$LOG_ABS"
+                echo "[ERROR] Check the tetools_image setting in config.ini, or start Snakemake from a shell without Python or RepeatMasker settings of the host (conda environment, modules). Workarounds: masking_tool = red, or a soft-masked genome in the genome_masked column of samples.csv." >> "$LOG_ABS"
+                exit 1
+            fi
+            echo "[INFO] FamDB: $(grep -m1 -E '^Database[[:space:]]*:' famdb_info.txt | sed 's/^Database[[:space:]]*:[[:space:]]*//') $(grep -m1 -E '^Version[[:space:]]*:' famdb_info.txt | sed 's/^Version[[:space:]]*:[[:space:]]*//') in $FAMDB_CHECK_DIR" >> "$LOG_ABS"
+        fi
+
         echo "[INFO] Running BuildDatabase..." >> "$LOG_ABS"
         BuildDatabase -name {params.sample} genome.fa >> "$LOG_ABS" 2>&1
 
@@ -79,6 +118,7 @@ rule run_masking:
 
         if [ ! -f "{params.sample}-families.fa" ]; then
             echo "[ERROR] RepeatModeler failed to produce {params.sample}-families.fa" >> "$LOG_ABS"
+            echo "[ERROR] The cause is usually in the last RepeatModeler or RepeatClassifier messages above. Workarounds: masking_tool = red, or a soft-masked genome in the genome_masked column of samples.csv." >> "$LOG_ABS"
             exit 1
         fi
         echo "[INFO] RepeatModeler found $(grep -c '^>' {params.sample}-families.fa) repeat families" >> "$LOG_ABS"

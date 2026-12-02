@@ -204,3 +204,85 @@ rule hisat2_align:
         cite hisat2 "$REPORT_DIR"
         cite samtools "$REPORT_DIR"
         """
+
+
+rule hisat2_align_single:
+    """Align a local single-end FASTQ library (samples.csv column
+    fastq_single) with HISAT2 -U and produce a sorted BAM (#72).
+
+    The same steps as hisat2_align for single-end SRA runs. It is a rule of
+    its own, with its own output directory, so that the command of
+    hisat2_align stays as it was and Snakemake does not align finished
+    paired-end libraries again. Scratch as in hisat2_align: NEED 2 x the
+    FASTQ file + 5 GB.
+    """
+    input:
+        index="output/{sample}/hisat2/.index_complete",
+        reads=lambda wildcards: get_fastq_single(wildcards.sample, wildcards.align_id)
+    output:
+        bam="output/{sample}/hisat2_aligned_se/{align_id}.sorted.bam",
+        csi="output/{sample}/hisat2_aligned_se/{align_id}.sorted.bam.csi"
+    log:
+        "logs/{sample}/hisat2_se/{align_id}.log"
+    benchmark:
+        "benchmarks/{sample}/hisat2_se/{align_id}.txt"
+    params:
+        index_prefix=lambda wildcards: f"output/{wildcards.sample}/hisat2/genome",
+        hisat2_threads=lambda wildcards, threads: max(1, threads // 2),
+        sort_threads=lambda wildcards, threads: max(1, threads - threads // 2),
+        tmp_root=TMP_ROOT
+    threads: int(config['slurm_args']['cpus_per_task'])
+    resources:
+        mem_mb=int(config['slurm_args']['mem_of_node']),
+        runtime=int(config['slurm_args']['max_runtime'])
+    container:
+        BRAKER3_CONTAINER
+    shell:
+        r"""
+        set -euo pipefail
+
+        echo "Single-end FASTQ alignment: {input.reads}" > {log}
+
+        source {script_dir}/tmp_dir.sh
+        BAM_ABS=$PWD/{output.bam}
+        CSI_ABS=$PWD/{output.csi}
+        scratch_dir outDir "hisat2se_{wildcards.sample}_{wildcards.align_id}" "{params.tmp_root}" \
+            "$(need_gb 2 "{input.reads}")" "$(dirname "$BAM_ABS")" 2>> {log}
+        SORT_TMP=$(mktemp -d "$outDir/.samtools_sort_XXXXXX")
+        trap 'rm -rf -- "$SCRATCH" "$SORT_TMP"' EXIT
+        SORTED_BAM="$outDir/{wildcards.align_id}.sorted.bam"
+
+        hisat2 -x {params.index_prefix} \
+            -U "{input.reads}" \
+            --dta -p {params.hisat2_threads} \
+            2>> {log} | \
+            samtools sort -@ {params.sort_threads} -T "$SORT_TMP/sort" -o "$SORTED_BAM"
+
+        samtools index -c -@ {threads} "$SORTED_BAM" 2>> {log}
+
+        N_READS=$(samtools view -c "$SORTED_BAM")
+        if [ -n "$SCRATCH" ]; then
+            cp "$SORTED_BAM" "$BAM_ABS.tmp"
+            mv "$BAM_ABS.tmp" "$BAM_ABS"
+            cp "$SORTED_BAM.csi" "$CSI_ABS.tmp"
+            mv "$CSI_ABS.tmp" "$CSI_ABS"
+        fi
+        if [ ! -s "$BAM_ABS" ] || [ ! -s "$CSI_ABS" ]; then
+            echo "ERROR: {output.bam} or its .csi missing after the copy back" >> {log}
+            exit 1
+        fi
+        echo "Alignment complete: $N_READS reads mapped" >> {log}
+
+        VERSIONS_FILE=output/{wildcards.sample}/software_versions.tsv
+        HISAT2_VER=$(hisat2 --version 2>&1 | head -1 | grep -oP 'version \K\S+' || echo "unknown")
+        SAM_VER=$(samtools --version 2>&1 | head -1 | awk '{{print $2}}' || echo "unknown")
+        ( flock 9
+          printf "HISAT2\t%s\n" "$HISAT2_VER" >> "$VERSIONS_FILE"
+          printf "SAMtools\t%s\n" "$SAM_VER" >> "$VERSIONS_FILE"
+        ) 9>"$VERSIONS_FILE.lock"
+
+        REPORT_DIR=output/{wildcards.sample}
+        source {script_dir}/report_citations.sh
+        cite hisat2 "$REPORT_DIR"
+        cite samtools "$REPORT_DIR"
+        """

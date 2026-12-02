@@ -41,6 +41,7 @@ def _cut(path, names):
 COMMON_FUNCS = ["detect_data_types", "get_braker_mode", "get_ena_settings",
                 "validate_samples", "get_bam_files", "get_bam_ids",
                 "get_sra_ids", "get_fastq_pairs", "get_fastq_ids",
+                "get_fastq_single_files", "get_fastq_single_ids",
                 "get_varus_fastq_pairs", "get_varus_ids", "get_all_rnaseq_ids",
                 "mode_evidence_fingerprint"]
 

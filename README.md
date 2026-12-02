@@ -337,7 +337,7 @@ Consult your HPC administrator if Singularity is not available. BRAKER4 will aut
 | Container | Image | Size | Used for |
 | --- | --- | --- | --- |
 | Main BRAKER | `teambraker/braker3:v3.1.5` | 2.2 GB | GeneMark-ES/ET/EP/ETP, AUGUSTUS, ProtHint, DIAMOND, TSEBRA, compleasm, HISAT2, samtools, SRA toolkit, minimap2, getAnnoFastaFromJoingenes — most rules in the pipeline |
-| RepeatModeler/Masker | `dfam/tetools:latest` | 727 MB | RepeatModeler2 + RepeatMasker + TRF (only when `masking_tool = repeatmasker`, default) |
+| RepeatModeler/Masker | `dfam/tetools:2.01` | 1.2 GB | RepeatModeler2 + RepeatMasker + TRF (only when `masking_tool = repeatmasker`, default) |
 | Red | `quay.io/biocontainers/red:2018.09.10--h9948957_3` | 13 MB | Red repeat detector (only when `masking_tool = red`) |
 | BUSCO | `ezlabgva/busco:v6.1.0_cv2` | 801 MB | BUSCO completeness assessment |
 | AGAT | `quay.io/biocontainers/agat:1.4.1--pl5321hdfd78af_0` | 370 MB | GTF↔GFF3 conversion, normalization |
@@ -401,7 +401,7 @@ G = genome FASTA, P = protein FASTA, B = RNA-Seq BAMs, H = hints file. NEED is t
 | `busco_genome`, `busco_proteins` | BUSCO run dir | `short_summary*.txt` | 20 / 10 |
 | `run_compleasm` | compleasm work dir | `summary.txt` | 5 x G + 5 |
 | `run_varus` | pyVARUS index, batches, BAMs | sorted BAM and `.csi`, `Coverage.csv`, `RunStatistics.csv`, `introns.gff` | 10 x G + 55 |
-| `hisat2_align` | sorted BAM, sort chunks | BAM and `.csi` | 2 x FASTQ + 5 |
+| `hisat2_align`, `hisat2_align_single` | sorted BAM, sort chunks | BAM and `.csi` | 2 x FASTQ + 5 |
 | `check_bam_sorted`, `check_isoseq_bam` | sorted BAM, sort chunks (only when the BAM needs sorting) | BAM and `.csi` | 2 x B + 5 |
 | `minimap2_isoseq_align` | gzip-compressed SAM | `.sam.gz` | 2 x reads + 5 |
 | `sort_isoseq_sam` | sort chunks, sorted BAM | BAM and `.csi` | 3 x `.sam.gz` + 5 |
@@ -452,11 +452,12 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 |--------|----------|-------------|
 | `sample_name` | yes | Unique identifier. Output goes to `output/{sample_name}/`. |
 | `genome` | yes | Path to genome FASTA file. Headers are cut to the first word. Leading `;` comment lines (e.g. a FAIR-bioHeaders metadata block) are dropped from the working copy. |
-| `genome_masked` | no | Path to soft-masked genome. If empty, the masking tool selected by `masking_tool` (RepeatModeler2 + RepeatMasker by default, or Red if set) runs automatically. |
+| `genome_masked` | no | Path to soft-masked genome. If empty, the masking tool selected by `masking_tool` (RepeatModeler2 + RepeatMasker by default, or Red if set) runs automatically. If you only have a soft-masked genome, give it in both `genome` and `genome_masked`. BRAKER4 prints a NOTE at startup when `genome_masked` is empty although the `genome` file looks soft-masked (at least 10% lowercase among its first 5 Mb). |
 | `protein_fasta` | no | Protein sequences in FASTA format, plain or gzipped (`.gz`). Multiple files can be colon-separated. We recommend OrthoDB. |
 | `bam_files` | no | Pre-aligned RNA-Seq BAM file(s) from any spliced aligner (HISAT2, STAR, rustar, ...), colon-separated. Unsorted BAMs are sorted by BRAKER4. Reference names must match the genome FASTA headers. STAR and rustar need `--outSAMstrandField intronMotif` (see [Pre-aligned BAM files](#braker4-with-rna-seq-data-et-mode--braker1-equivalent)). |
 | `fastq_r1` | no | Paired-end RNA-Seq FASTQ R1 file(s), colon-separated. Requires `fastq_r2`. With `varus_fastq = 1` the files must be gzip-compressed (`*.fastq.gz` or `*.fq.gz`). |
 | `fastq_r2` | no | Paired-end RNA-Seq FASTQ R2 file(s), colon-separated. With `varus_fastq = 1` the same rules as for `fastq_r1` apply. |
+| `fastq_single` | no | Single-end RNA-Seq FASTQ file(s), colon-separated, aligned with HISAT2. Optional column, appended after `reference_gtf`. Can be combined with `fastq_r1`/`fastq_r2`. Not with `varus_fastq = 1`. See [Raw single-end FASTQ files](#braker4-with-rna-seq-data-et-mode--braker1-equivalent). |
 | `sra_ids` | no | NCBI SRA accession IDs, colon-separated (e.g. `SRR123456:SRR789012`). Downloaded automatically. |
 | `varus_genus` | no | Genus name for VARUS automatic RNA-Seq selection. Requires `varus_species`. |
 | `varus_species` | no | Species name for VARUS. |
@@ -468,7 +469,7 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 | `ena_taxid` | no | NCBI taxonomy ID of the species, written as `##species` in the ENA GFF3. |
 | `ena_seqid_map` | no | Tab-separated file without header: BRAKER sequence name, tab, ENA sequence name or accession. Needed when the assembly was submitted to ENA under other names, or when a sequence name contains a `.` that is not a version suffix. BRAKER sequence names are the first word of the FASTA headers. |
 
-The three `ena_*` columns are optional and can be appended after `reference_gtf` in the header.
+The three `ena_*` columns and `fastq_single` are optional and can be appended after `reference_gtf` in the header.
 
 **Mode auto-detection logic:**
 
@@ -525,7 +526,7 @@ agat_image = docker://quay.io/biocontainers/agat:1.4.1--pl5321hdfd78af_0
 pybarrnap_image = docker://quay.io/biocontainers/pybarrnap:0.5.1--pyhdfd78af_0
 busco_image = docker://ezlabgva/busco:v6.1.0_cv2
 omark_image = docker://quay.io/biocontainers/omark:0.4.1--pyh7e72e81_0
-tetools_image = docker://dfam/tetools:latest
+tetools_image = docker://dfam/tetools:2.01
 varus_image = docker://gaiusaugustus/pyvarus:v2.1.3
 trnascan_image = docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0
 feelnc_image = docker://quay.io/biocontainers/feelnc:0.2--pl526_0
@@ -735,6 +736,17 @@ my_species,genome.fa,,,,lib1_R1.fq.gz:lib2_R1.fq.gz,lib1_R2.fq.gz:lib2_R2.fq.gz,
 ```
 
 BRAKER4 will align each pair to the genome with HISAT2, convert the output to sorted BAM files, and merge the resulting hints.
+
+**Raw single-end FASTQ files:**
+
+Single-end libraries go into the optional column `fastq_single`, appended to the header after `reference_gtf` (or after the `ena_*` columns). Several files are separated by colons. A sample can have paired-end and single-end libraries at the same time:
+
+```csv
+sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_ids,varus_genus,varus_species,isoseq_bam,isoseq_fastq,busco_lineage,reference_gtf,fastq_single
+my_species,genome.fa,,,,pe_R1.fq.gz,pe_R2.fq.gz,,,,,,eukaryota_odb12,,se1.fq.gz:se2.fq.gz
+```
+
+Each single-end file is aligned with HISAT2 (`-U`) into `output/<sample>/hisat2_aligned_se/`. The library name is the file name up to the first `.` (`se1` here). Every FASTQ library of a sample must have its own name; for pairs, the name is the R1 file name without `_R1`, `_1` or `_r1`. With `varus_fastq = 1`, `fastq_single` is refused at startup, because pyVARUS samples read pairs only.
 
 **SRA accession IDs:**
 
@@ -1153,7 +1165,7 @@ For BRAKER4's purposes (providing a soft-masked genome to GeneMark and AUGUSTUS)
 
 | | `repeatmasker` (default) | `red` |
 |---|---|---|
-| Container | `dfam/tetools:latest` (~3.5 GB) | `quay.io/biocontainers/red:2018.09.10` (~13 MB) |
+| Container | `dfam/tetools:2.01` (~1.2 GB) | `quay.io/biocontainers/red:2018.09.10` (~13 MB) |
 | Runtime (human genome) | hours to days | minutes |
 | Repeat classification | yes (families, superfamilies) | no (masked regions only) |
 | Repeat library | built de novo (RepeatModeler) | not needed |
@@ -1555,6 +1567,10 @@ Common problems
 -   *RepeatModeler2 fails on my genome — what now?* **(known upstream issue)**
 
     RepeatModeler2 is known to crash on certain genomes, particularly very small or highly fragmented assemblies, genomes with unusual base composition, or assemblies where the repeat content is too low for the self-training step to converge. This is an upstream issue in RepeatModeler2 itself and cannot be fixed in BRAKER4. **Workarounds:** (1) switch to the Red repeat detector by setting `masking_tool = red` in `config.ini` — Red does not build a repeat library and is much more robust on small/fragmented assemblies, at the cost of not classifying repeats; (2) mask the genome yourself with another tool (e.g. EDTA, earlGrey, or RepeatMasker with a curated library) and provide the soft-masked genome via the `genome_masked` column in `samples.csv`.
+
+-   *RepeatModeler ends with "RepeatClassifier: Could not determine FamDB version" and no `-families.fa`.*
+
+    RepeatClassifier asks `famdb.py` of the container for the Dfam version at the very end of a RepeatModeler run. Singularity passes the variables of the host into the container, and RepeatModeler takes `FAMDB_DIR` (and `RMBLAST_DIR`, `REPEATMASKER_DIR` and similar) from the environment, so a RepeatMasker module or conda environment on the host could point it to a FamDB that does not exist in the container (issue #101). Since 0.8.3-beta, `run_masking` unsets these variables and the host's Python paths, and checks `famdb.py` before RepeatModeler starts; a remaining problem stops the rule within seconds, with the output of `famdb.py info` in `logs/<sample>/masking/masking.log`. The default image is pinned to `dfam/tetools:2.01`.
 
 
 Citing BRAKER and software called by BRAKER

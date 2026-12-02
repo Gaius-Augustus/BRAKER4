@@ -31,7 +31,7 @@ def _get_stringtie_bam(wildcards):
     for sid in get_sra_ids(sample):
         bams.append(f"output/{sample}/hisat2_aligned/{sid}.sorted.bam")
     for fid in get_fastq_ids(sample):
-        bams.append(f"output/{sample}/hisat2_aligned/{fid}.sorted.bam")
+        bams.append(hisat2_bam(sample, fid))
     for vid in get_varus_ids(sample):
         bams.append(f"output/{sample}/varus/{vid}.sorted.bam")
 

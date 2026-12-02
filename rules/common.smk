@@ -45,14 +45,18 @@ def detect_data_types(sample):
     # [PARAMS] varus_fastq = 1 sends the local FASTQ libraries through pyVARUS
     # (sampling) instead of HISAT2 (all reads). has_fastq then is False, so
     # that everything keyed on it (HISAT2 rules, hint IDs) leaves them alone.
+    # Single-end libraries (optional column fastq_single, #72) are always
+    # aligned by HISAT2; validate_samples refuses them with varus_fastq = 1.
     fastq = pd.notna(row.get("fastq_r1")) and pd.notna(row.get("fastq_r2"))
+    fastq_single = pd.notna(row.get("fastq_single"))
     varus_sra = pd.notna(row.get("varus_genus")) and pd.notna(row.get("varus_species"))
     varus_fastq = fastq and bool(config.get("varus_fastq", False))
 
     return {
         "has_proteins": pd.notna(row.get("protein_fasta")),
         "has_bam": pd.notna(row.get("bam_files")),
-        "has_fastq": fastq and not varus_fastq,
+        "has_fastq": (fastq and not varus_fastq) or fastq_single,
+        "has_fastq_single": fastq_single,
         "has_sra": pd.notna(row.get("sra_ids")),
         "has_varus": varus_sra or varus_fastq,
         "has_varus_sra": varus_sra,
@@ -181,6 +185,9 @@ _MODE_FINGERPRINT_KEYS = ("fallback_min_introns", "fungus", "min_contig",
 # Settings added after the fingerprint existed: left out of it at their
 # default, so that the fingerprint of an older finished run stays the same.
 _MODE_FINGERPRINT_DEFAULTS = {"varus_fastq": False, "varus_max_batches": 1000}
+# samples.csv columns added after the fingerprint existed: left out of it
+# when empty, so that adding the empty column keeps the old fingerprint.
+_MODE_FINGERPRINT_NEW_COLUMNS = ("fastq_single",)
 _MODE_MARKER_FILES = ("etp_insufficient.txt", "et_insufficient.txt", "ep_insufficient.txt")
 # samples whose decisions were complete at least once in this process
 _MODE_CHAIN_SETTLED = set()
@@ -196,6 +203,8 @@ def mode_evidence_fingerprint(sample):
     for column in samples_df.columns:
         value = row.get(column)
         value = "" if pd.isna(value) else str(value)
+        if column in _MODE_FINGERPRINT_NEW_COLUMNS and not value:
+            continue
         lines.append(f"{column}\t{value}")
         for token in re.split(r"[,:;\s]+", value):
             if token and os.path.isfile(token):
@@ -432,6 +441,7 @@ def validate_samples():
             pd.notna(row.get("protein_fasta")),
             pd.notna(row.get("bam_files")),
             pd.notna(row.get("fastq_r1")),
+            pd.notna(row.get("fastq_single")),
             pd.notna(row.get("sra_ids")),
             pd.notna(row.get("varus_genus")),
             pd.notna(row.get("isoseq_bam")),
@@ -461,6 +471,16 @@ def validate_samples():
                         f"{sample}: varus_fastq = 1 needs gzip-compressed FASTQ files "
                         f"named *.fastq.gz or *.fq.gz, got {fq}. Compress the file "
                         f"with gzip or set varus_fastq = 0.")
+
+        # Rule 6c: pyVARUS samples read pairs only; single-end libraries
+        # would have to be aligned in full next to the VARUS sample
+        if config.get("varus_fastq", False) and pd.notna(row.get("fastq_single")):
+            raise ValueError(
+                f"{sample}: varus_fastq = 1 samples paired-end libraries only and "
+                f"cannot use the single-end libraries in fastq_single. Set "
+                f"varus_fastq = 0 to align all FASTQ libraries with HISAT2, or "
+                f"align the single-end reads yourself and give the BAM files in "
+                f"bam_files.")
 
         # Rule 7: busco_lineage is required
         if pd.isna(row.get("busco_lineage")) or not str(row.get("busco_lineage")).strip():
@@ -496,8 +516,52 @@ def validate_samples():
                     f"Use ES, ET, or EP mode instead, or set translation_table = 1."
                 )
 
+def genome_lowercase_fraction(path, max_bases=5_000_000):
+    """Fraction of lowercase bases (a, c, g, t) among the first max_bases
+    A/C/G/T letters of a FASTA file, plain or gzipped. N and n are not
+    counted. None when the file cannot be read or has no such letters."""
+    import gzip
+    lower = total = 0
+    try:
+        opener = gzip.open if str(path).endswith(".gz") else open
+        with opener(path, "rt", errors="replace") as handle:
+            for line in handle:
+                if line.startswith((">", ";")):
+                    continue
+                n_lower = sum(line.count(c) for c in "acgt")
+                lower += n_lower
+                total += n_lower + sum(line.count(c) for c in "ACGT")
+                if total >= max_bases:
+                    break
+    except (OSError, EOFError, UnicodeError):
+        return None
+    return lower / total if total else None
+
+
+def warn_if_genome_looks_masked(min_fraction=0.1):
+    """NOTE at startup for a sample whose genome_masked column is empty
+    although the genome file is soft-masked already (#101): BRAKER4 then
+    masks it again, which takes hours with RepeatModeler. Only a note, the
+    workflow runs as configured. Main Snakemake process only."""
+    import sys
+    if not getattr(workflow, "is_main_process", True):
+        return
+    for _, row in samples_df.iterrows():
+        if pd.notna(row.get("genome_masked")) or pd.isna(row.get("genome")):
+            continue
+        fraction = genome_lowercase_fraction(row["genome"])
+        if fraction is not None and fraction >= min_fraction:
+            print(f"NOTE: {row['sample_name']}: {100 * fraction:.0f}% of the first bases "
+                  f"of {row['genome']} are lowercase, so the genome looks soft-masked "
+                  f"already, but genome_masked is empty and BRAKER4 masks it again "
+                  f"(masking_tool = {config.get('masking_tool', 'repeatmasker')}). If the "
+                  f"file is soft-masked, give it in the genome_masked column as well to "
+                  f"skip the masking.", file=sys.stderr)
+
+
 # Run validation at workflow start
 validate_samples()
+warn_if_genome_looks_masked()
 
 # ==============================================================================
 # Helper Functions
@@ -593,26 +657,64 @@ def get_fastq_ids(sample):
     Strips extensions and _R1/_1 suffixes to produce a clean ID.
     E.g. reads_R1.fastq.gz -> reads
 
-    These are the libraries that HISAT2 aligns in full. With
-    [PARAMS] varus_fastq = 1 the list is empty: the libraries are sampled by
-    pyVARUS and arrive as the one VARUS BAM (get_varus_ids,
-    get_varus_fastq_pairs).
+    These are the libraries that HISAT2 aligns in full: the pairs of
+    fastq_r1/fastq_r2, then the single-end libraries of fastq_single (ID:
+    file name up to the first '.'). With [PARAMS] varus_fastq = 1 the pairs
+    are left out: they are sampled by pyVARUS and arrive as the one VARUS
+    BAM (get_varus_ids, get_varus_fastq_pairs).
+
+    Two libraries with the same ID would share one BAM, and one of them
+    would be lost without notice, so that is an error.
     """
-    if detect_data_types(sample)["has_varus_fastq"]:
-        return []
-    pairs = get_fastq_pairs(sample)
     ids = []
-    for r1, _ in pairs:
-        name = Path(r1).name
-        # Strip all extensions (.fastq.gz, .fq.gz, etc.)
-        stem = name.split('.')[0]
-        # Remove R1/1 suffix
-        for suffix in ['_R1', '_1', '_r1']:
-            if stem.endswith(suffix):
-                stem = stem[:-len(suffix)]
-                break
-        ids.append(stem)
+    if not detect_data_types(sample)["has_varus_fastq"]:
+        for r1, _ in get_fastq_pairs(sample):
+            name = Path(r1).name
+            # Strip all extensions (.fastq.gz, .fq.gz, etc.)
+            stem = name.split('.')[0]
+            # Remove R1/1 suffix
+            for suffix in ['_R1', '_1', '_r1']:
+                if stem.endswith(suffix):
+                    stem = stem[:-len(suffix)]
+                    break
+            ids.append(stem)
+    ids += get_fastq_single_ids(sample)
+    duplicates = sorted({i for i in ids if ids.count(i) > 1})
+    if duplicates:
+        raise ValueError(
+            f"Sample {sample}: several FASTQ libraries get the ID "
+            f"{', '.join(duplicates)} (file name up to the first '.', for pairs "
+            f"without _R1/_1/_r1). Rename the files so that every library has its "
+            f"own name.")
     return ids
+
+def get_fastq_single_files(sample):
+    """Single-end FASTQ files of a sample (column fastq_single,
+    colon-separated); empty list without the column or value."""
+    row = samples_df[samples_df["sample_name"] == sample].iloc[0]
+    if pd.notna(row.get("fastq_single")):
+        return str(row["fastq_single"]).split(":")
+    return []
+
+def get_fastq_single_ids(sample):
+    """IDs of the single-end libraries: file name up to the first '.'."""
+    return [Path(f).name.split('.')[0] for f in get_fastq_single_files(sample)]
+
+def get_fastq_single(sample, fastq_id):
+    """Single-end FASTQ path for a given fastq_id."""
+    for fid, path in zip(get_fastq_single_ids(sample), get_fastq_single_files(sample)):
+        if fid == fastq_id:
+            return path
+    raise ValueError(f"No single-end FASTQ found for fastq_id {fastq_id} in sample {sample}")
+
+def hisat2_bam(sample, align_id):
+    """Sorted BAM that HISAT2 writes for an SRA run or a local FASTQ
+    library: hisat2_aligned/ (rule hisat2_align), single-end libraries of
+    fastq_single in hisat2_aligned_se/ (rule hisat2_align_single). The .csi
+    index has the same path plus '.csi'."""
+    if align_id in get_fastq_single_ids(sample):
+        return f"output/{sample}/hisat2_aligned_se/{align_id}.sorted.bam"
+    return f"output/{sample}/hisat2_aligned/{align_id}.sorted.bam"
 
 def get_fastq_r1(sample, fastq_id):
     """Get R1 FASTQ path for a given fastq_id."""
@@ -762,6 +864,7 @@ def get_rnaseq_bam(wildcards):
     Routes to the correct BAM path depending on data source:
     - Pre-existing BAM -> output/{sample}/bam_sorted/{id}.sorted.bam
     - SRA or FASTQ -> output/{sample}/hisat2_aligned/{id}.sorted.bam
+      (single-end FASTQ: hisat2_aligned_se/, see hisat2_bam)
     - VARUS -> output/{sample}/varus/varus.sorted.bam
     """
     sample = wildcards.sample
@@ -773,9 +876,10 @@ def get_rnaseq_bam(wildcards):
             "csi": f"output/{sample}/bam_sorted/{bam_id}.sorted.bam.csi"
         }
     elif bam_id in get_sra_ids(sample) or bam_id in get_fastq_ids(sample):
+        bam = hisat2_bam(sample, bam_id)
         return {
-            "bam": f"output/{sample}/hisat2_aligned/{bam_id}.sorted.bam",
-            "csi": f"output/{sample}/hisat2_aligned/{bam_id}.sorted.bam.csi"
+            "bam": bam,
+            "csi": f"{bam}.csi"
         }
     elif bam_id in get_varus_ids(sample):
         return {
@@ -971,7 +1075,7 @@ AGAT_CONTAINER = config.get("agat_image", "docker://quay.io/biocontainers/agat:1
 BARRNAP_CONTAINER = config.get("pybarrnap_image", "docker://quay.io/biocontainers/pybarrnap:0.5.1--pyhdfd78af_0")
 BUSCO_CONTAINER = config.get("busco_image", "docker://ezlabgva/busco:v6.1.0_cv2")
 OMARK_CONTAINER = config.get("omark_image", "docker://quay.io/biocontainers/omark:0.4.1--pyh7e72e81_0")
-TETOOLS_CONTAINER = config.get("tetools_image", "docker://dfam/tetools:latest")
+TETOOLS_CONTAINER = config.get("tetools_image", "docker://dfam/tetools:2.01")
 VARUS_CONTAINER = config.get("varus_image", "docker://gaiusaugustus/pyvarus:v2.1.3")
 TRNASCAN_CONTAINER = config.get("trnascan_image", "docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0")
 FEELNC_CONTAINER = config.get("feelnc_image", "docker://quay.io/biocontainers/feelnc:0.2--pl526_0")
