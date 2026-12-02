@@ -454,7 +454,7 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 | `genome` | yes | Path to genome FASTA file. Headers are cut to the first word. Leading `;` comment lines (e.g. a FAIR-bioHeaders metadata block) are dropped from the working copy. |
 | `genome_masked` | no | Path to soft-masked genome. If empty, the masking tool selected by `masking_tool` (RepeatModeler2 + RepeatMasker by default, or Red if set) runs automatically. |
 | `protein_fasta` | no | Protein sequences in FASTA format, plain or gzipped (`.gz`). Multiple files can be colon-separated. We recommend OrthoDB. |
-| `bam_files` | no | Pre-aligned RNA-Seq BAM file(s), colon-separated. Unsorted BAMs are sorted by BRAKER4. Reference names must match the genome FASTA headers. |
+| `bam_files` | no | Pre-aligned RNA-Seq BAM file(s) from any spliced aligner (HISAT2, STAR, rustar, ...), colon-separated. Unsorted BAMs are sorted by BRAKER4. Reference names must match the genome FASTA headers. STAR and rustar need `--outSAMstrandField intronMotif` (see [Pre-aligned BAM files](#braker4-with-rna-seq-data-et-mode--braker1-equivalent)). |
 | `fastq_r1` | no | Paired-end RNA-Seq FASTQ R1 file(s), colon-separated. Requires `fastq_r2`. With `varus_fastq = 1` the files must be gzip-compressed (`*.fastq.gz` or `*.fq.gz`). |
 | `fastq_r2` | no | Paired-end RNA-Seq FASTQ R2 file(s), colon-separated. With `varus_fastq = 1` the same rules as for `fastq_r1` apply. |
 | `sra_ids` | no | NCBI SRA accession IDs, colon-separated (e.g. `SRR123456:SRR789012`). Downloaded automatically. |
@@ -715,7 +715,9 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 my_species,genome.fa,,,rnaseq1.bam:rnaseq2.bam,,,,,,,,eukaryota_odb12,
 ```
 
-BAM files do not have to be coordinate-sorted: BRAKER4 checks this and sorts them if necessary. If your BAM files were generated with STAR, make sure you used `--outSAMstrandField intronMotif`.
+The BAM files can come from any spliced aligner, for example HISAT2, [STAR](https://github.com/alexdobin/STAR) or [rustar](https://github.com/scverse/rustar-aligner) (a Rust reimplementation of STAR). BRAKER4 aligns FASTQ input with HISAT2 (see below); to use another aligner, run it yourself and give the BAMs here. Build the aligner index from the same genome FASTA that you give BRAKER4, so that the sequence names match.
+
+BAM files do not have to be coordinate-sorted: BRAKER4 checks this and sorts them if necessary. Spliced reads need the `XS` strand tag (required in ETP and dual mode, see the next paragraph). HISAT2 writes it by default. With STAR or rustar, align with `--outSAMstrandField intronMotif`.
 
 BRAKER4 also checks each short-read BAM before it is used. The reference names (`@SQ` lines) must match the genome FASTA headers (first word of each header): the sample fails when none of them match, and a warning is logged when only some match or when lengths differ. The same name check is applied to IsoSeq BAMs. A BAM without any mapped reads stops the run. In ETP and dual mode the run also stops when spliced reads are present among the first 1 million alignments but none of them has an `XS` strand tag, because the StringTie step of GeneMark-ETP needs it (in other modes this is only a warning in the log).
 
