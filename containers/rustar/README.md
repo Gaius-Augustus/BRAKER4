@@ -38,3 +38,19 @@ rustar_image = /absolute/path/rustar.sif
 
 - The binary of this recipe and the upstream image of the same commit (`ghcr.io/scverse/rustar-aligner@sha256:adb68e90d3ad7868be37387d9c87851f1dbb192800abefcd74485f8b753bd86b`) give identical BAM records and `SJ.out.tab` on 200,000 read pairs of SRR33123034 against the *O. tauri* genome (two-pass).
 - Speed on all 2.27 million read pairs of SRR33123034, 8 threads: rustar one-pass 3 min 8 s (3.3 GB peak RAM), two-pass 6 min 12 s (3.5 GB); HISAT2 with samtools sort 55 s (2.1 GB). Index: rustar 5.8 s, HISAT2 4.6 s.
+
+## Comparison with HISAT2 in BRAKER4 (2026-12-03)
+
+Scenario 11 (HISAT2) and scenario 22 (rustar) of `test_scenarios/`: *O. tauri*, SRR33123034, Viridiplantae proteins, ETP mode, on one node without SLURM (8 threads, 28 GB), both with `skip_optimize_augustus = 1` (scenario 11 sets 0 itself; it was run with the same commands and only this setting changed).
+
+| | HISAT2 | rustar (two-pass) |
+|---|---|---|
+| RNA-Seq intron hints (`b2h`) | 2,524 | 3,269 (2,239 shared) |
+| Genes / transcripts | 6,621 / 9,299 | 6,443 / 8,721 |
+| Transcripts with identical CDS structure | 6,884 in both | |
+| BUSCO chlorophyta, proteins | C:80.6% (D:4.7%) | C:80.6% (D:3.1%) |
+| Gene-model introns supported by RNA-Seq | 79.0% | 80.9% |
+| Alignment (time, peak RAM) | 42 s, 1.1 GB | 351 s, 3.4 GB |
+| GeneMark-ETP | 8,665 s | 8,485 s |
+
+Of the 1,030 intron hints that only rustar produced, 815 are longer than 5 kb and weakly supported (mean multiplicity 5.4, against 218 for the shared ones), although their splice sites are canonical (856 GT-AG, 152 GC-AG, 22 AT-AC). *O. tauri* introns are short (3 of 1,909 introns of the HISAT2 gene set are longer than 1 kb, 6 of 1,777 in the rustar gene set), so most of them are probably spurious; they hardly reach the gene models. rustar has `--alignIntronMax`, `--outFilterType BySJout`, `--outSJfilter*` and `--outFilterIntronMotifs`; BRAKER4 sets none of them so far. Whether one should be set is open.
