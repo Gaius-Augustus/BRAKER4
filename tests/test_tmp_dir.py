@@ -269,6 +269,7 @@ SCRATCH_RULES = {
     "run_compleasm": "rules/quality_control/run_compleasm.smk",
     "run_varus": "rules/preprocessing/run_varus.smk",
     "hisat2_align": "rules/preprocessing/hisat2_align.smk",
+    "rustar_align": "rules/preprocessing/rustar_align.smk",
     "check_bam_sorted": "rules/genemark/check_bam_sorted.smk",
     "check_isoseq_bam": "rules/preprocessing/check_isoseq_bam.smk",
     "minimap2_isoseq_align": "rules/preprocessing/minimap2_isoseq_align.smk",
@@ -314,15 +315,22 @@ def test_rule_uses_scratch_dir_safely(name):
         # the ProtHint shadow tree next to the scratch dir is removed too
         # (braces doubled: Snakemake shell template)
         allowed = ["trap 'rm -rf -- \"$SCRATCH\" ${{SCRATCH:+\"$SCRATCH.bin\"}}' EXIT"]
-    sort_tmp = 'SORT_TMP=$(mktemp -d "$outDir/.samtools_sort_XXXXXX")'
-    if lines[i].strip() == sort_tmp:
+    private_dirs = {
         # samtools sort chunks in a private directory per job (parallel
-        # jobs and retries collided on sort.NNNN.bam): the directory has to
-        # exist before the trap that removes it together with the scratch
-        i += 1
-        allowed = ["trap 'rm -rf -- \"$SCRATCH\" \"$SORT_TMP\"' EXIT"]
-    else:
-        assert "SORT_TMP" not in shell, "SORT_TMP not created right after scratch_dir"
+        # jobs and retries collided on sort.NNNN.bam)
+        "SORT_TMP": 'SORT_TMP=$(mktemp -d "$outDir/.samtools_sort_XXXXXX")',
+        # rustar's fixed file names (Aligned.sortedByCoord.out.bam, the
+        # two-pass directories) in a private directory per job
+        "RUSTAR_TMP": 'RUSTAR_TMP=$(mktemp -d "$outDir/.rustar_XXXXXX")',
+    }
+    for var, line in private_dirs.items():
+        if lines[i].strip() == line:
+            # the directory has to exist before the trap that removes it
+            # together with the scratch
+            i += 1
+            allowed = [f"trap 'rm -rf -- \"$SCRATCH\" \"${var}\"' EXIT"]
+        else:
+            assert var not in shell, f"{var} not created right after scratch_dir"
     trap = lines[i].strip()
     assert trap in allowed
     assert len(re.findall(r"^\s*trap ", shell, re.M)) == 1

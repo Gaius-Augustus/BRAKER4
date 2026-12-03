@@ -78,11 +78,13 @@ rule join_hints:
 
         echo "Final hints file contains $(wc -l < {output.hintsfile}) hints" >> {log}
 
-        # Remove HISAT2 index files; all alignments are done at this point
+        # Remove the HISAT2 or rustar index; all alignments are done at this point
         # (join_hints depends on every bam2hints output which depends on every BAM).
         # Also remove the sentinel so a pipeline restart would rebuild the index
-        # rather than try to align against missing .ht2 files.
+        # rather than try to align against missing index files.
         rm -f output/{wildcards.sample}/hisat2/genome.*.ht2 \
               output/{wildcards.sample}/hisat2/genome.*.ht2l \
               output/{wildcards.sample}/hisat2/.index_complete 2>/dev/null || true
+        rm -rf output/{wildcards.sample}/rustar/index 2>/dev/null || true
+        rm -f output/{wildcards.sample}/rustar/.index_complete 2>/dev/null || true
         """

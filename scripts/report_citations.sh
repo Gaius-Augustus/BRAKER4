@@ -226,6 +226,31 @@ BIBEOF
 }
 BIBEOF
             ;;
+        star)
+            echo "Dobin, A., Davis, C. A., Schlesinger, F., Drenkow, J., Zaleski, C., Jha, S., Batut, P., Chaisson, M., & Gingeras, T. R. (2013). STAR: ultrafast universal RNA-seq aligner. Bioinformatics, 29(1), 15-21. doi:10.1093/bioinformatics/bts635" >> "$txt_file"
+            cat >> "$bib_file" << 'BIBEOF'
+@article{star,
+  author  = {Dobin, Alexander and Davis, Carrie A. and Schlesinger, Felix and Drenkow, Jorg and Zaleski, Chris and Jha, Sonali and Batut, Philippe and Chaisson, Mark and Gingeras, Thomas R.},
+  title   = {{STAR}: ultrafast universal {RNA}-seq aligner},
+  journal = {Bioinformatics},
+  volume  = {29},
+  number  = {1},
+  pages   = {15--21},
+  year    = {2013},
+  doi     = {10.1093/bioinformatics/bts635}
+}
+BIBEOF
+            ;;
+        rustar)
+            echo "Ferguson, J. rustar-aligner: a Rust reimplementation of the STAR RNA-seq aligner. https://github.com/scverse/rustar-aligner" >> "$txt_file"
+            cat >> "$bib_file" << 'BIBEOF'
+@software{rustar,
+  author  = {Ferguson, James},
+  title   = {rustar-aligner: a {Rust} reimplementation of the {STAR} {RNA}-seq aligner},
+  url     = {https://github.com/scverse/rustar-aligner}
+}
+BIBEOF
+            ;;
         minimap2)
             echo "Li, H. (2018). Minimap2: pairwise alignment for nucleotide sequences. Bioinformatics, 34(18), 3094-3100. doi:10.1093/bioinformatics/bty191" >> "$txt_file"
             cat >> "$bib_file" << 'BIBEOF'

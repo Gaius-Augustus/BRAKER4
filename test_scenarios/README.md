@@ -2,8 +2,8 @@
 
 Test scenarios covering all unique pipeline paths for the BRAKER4 Snakemake pipeline.
 
-**HPC scenarios** (`test_scenarios/`): `run_all_tests.sh` runs scenarios 08-12 (08-11 on the *O. tauri* genome, 12 on the *A. thaliana* test genome), on HPC with SLURM. The directory also holds scenarios 13, 16, 17-19 and 21, which are started by hand (see the table below).
-**Local scenarios** (`test_scenarios_local/`, 01-08): 8 scenarios on small *A. thaliana* fragment, run locally with 8 cores.
+**HPC scenarios** (`test_scenarios/`): `run_all_tests.sh` runs scenarios 08-12 (08-11 on the *O. tauri* genome, 12 on the *A. thaliana* test genome), on HPC with SLURM. The directory also holds scenarios 13, 16, 17-19, 21 and 22, which are started by hand (see the table below).
+**Local scenarios** (`test_scenarios_local/`, 01-09): 9 scenarios on small *A. thaliana* fragment, run locally with 8 cores (08 and 09 are not in `run_all_local.sh`).
 
 Together they cover every input type, every BRAKER mode, and masking — without redundancy.
 
@@ -55,6 +55,7 @@ Scenarios 08 to 11 each cover a unique combination of input source and BRAKER mo
 | 18 | braker3\_ep\_arabidopsis     | EP (braker.pl) | Proteins                                     | n/a           | Native `braker.pl` script only, no `samples.csv`             |
 | 19 | braker3\_etp\_arabidopsis    | ETP (braker.pl) | BAM from scenario 13 + proteins             | n/a           | Native `braker.pl` script only, no `samples.csv`             |
 | 21 | etp\_yeast\_fungus           | ETP       | 2 SRA libraries + OrthoDB v12 Fungi proteins      | RepeatMasker  | *S. cerevisiae* R64 with `fungus = 1` (issue #110)           |
+| 22 | etp\_sra\_rustar             | ETP       | SRA + proteins                                    | Pre-masked    | Scenario 11 with `rnaseq_aligner = rustar` (issue #115): rustar index + two-pass alignment + GeneMark-ETP |
 
 ### Local scenarios (`test_scenarios_local/`)
 
@@ -70,6 +71,7 @@ Fast scenarios on the small *A. thaliana* chr5 fragment (~1 MB, pre-masked excep
 | 06 | isoseq\_fastq   | IsoSeq | IsoSeq FASTQ + prot.        | minimap2 + IsoSeq ETP                         |
 | 07 | dual            | Dual   | BAM + IsoSeq BAM + prot.    | BAM + IsoSeq + one combined GeneMark-ETP run  |
 | 08 | ep\_redmask     | EP     | Proteins (unmasked genome)  | Red masking + ProtHint + GeneMark-EP          |
+| 09 | et\_fastq\_rustar | ET  | FASTQ                        | Scenario 03 with `rnaseq_aligner = rustar` (issue #115); not in `run_all_local.sh`, run on request |
 
 ### Naming Convention
 
