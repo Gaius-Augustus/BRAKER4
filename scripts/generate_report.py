@@ -292,7 +292,7 @@ def read_mode_fallback(workdir, planned_mode, mode):
     return note
 
 
-def generate_methods_text(workdir, mode, mode_note=""):
+def generate_methods_text(workdir, mode, mode_note="", min_intron_len=""):
     """Generate a single cohesive methods paragraph from pipeline outputs.
 
     Instead of collecting per-rule text chunks, this function inspects
@@ -430,8 +430,18 @@ def generate_methods_text(workdir, mode, mode_note=""):
         )
 
     # --- Short introns ([PARAMS] min_intron_len) ---
-    # output/<sample>/short_introns.tsv: parameter, old and new value, written
-    # by create_new_species (scripts/short_intron_params.py)
+    # The hint limit is the setting of this run (min_intron_len). The AUGUSTUS
+    # species may be older than the setting: output/<sample>/short_introns.tsv
+    # (parameter, old and new value) records how the species was created
+    # (rule create_new_species, scripts/short_intron_params.py).
+    short_rnaseq = ("BRAKER1" in mode
+                    or ("BRAKER3" in mode and not mode.startswith("IsoSeq")))
+    if min_intron_len and short_rnaseq:
+        parts.append(
+            f"To allow introns from {min_intron_len} bp, RNA-Seq intron hints were "
+            f"extracted from {min_intron_len} bp on (bam2hints "
+            f"--minintronlen={min_intron_len})."
+        )
     short_introns = os.path.join(d, "short_introns.tsv")
     if os.path.exists(short_introns):
         changes = {}
@@ -445,18 +455,13 @@ def generate_methods_text(workdir, mode, mode_note=""):
             windows = [f"{k.split('/')[-1]} {old} to {new}"
                        for k, (old, new) in changes.items()
                        if k != "min_intron_len" and old != new]
-            text = (
-                f"To allow introns from {n} bp, RNA-Seq intron hints were extracted from "
-                f"{n} bp on (bam2hints --minintronlen={n})"
-            )
+            text = (f"The AUGUSTUS species was created with the parameter "
+                    f"min_intron_len set to {n}")
             if windows:
-                text += (f", the AUGUSTUS parameter min_intron_len was set to {n}, and the "
-                         "splice-site windows of the new AUGUSTUS species were reduced so that "
-                         "its intron model admits introns of that length ("
-                         + ", ".join(windows) + ").")
-            else:
-                text += f", and the AUGUSTUS parameter min_intron_len was set to {n}."
-            parts.append(text)
+                text += (" and with splice-site windows reduced so that its intron "
+                         "model admits introns of that length ("
+                         + ", ".join(windows) + ")")
+            parts.append(text + ".")
 
     # --- VARUS ---
     varus_stats = os.path.join(d, "varus", "varus_stats.txt")
@@ -1689,6 +1694,8 @@ def main():
                         help="mode key planned from samples.csv; when it "
                              "differs from --mode the report says that the "
                              "automatic mode fallback changed the mode")
+    parser.add_argument("--min-intron-len", default="",
+                        help="[PARAMS] min_intron_len of this run; empty if unset")
     args = parser.parse_args()
 
     d = args.workdir
@@ -1712,7 +1719,7 @@ def main():
 
     # Generate methods text from pipeline outputs (single cohesive paragraph)
     mode_note = read_mode_fallback(d, args.planned_mode, args.mode)
-    methods_text = generate_methods_text(d, mode, mode_note)
+    methods_text = generate_methods_text(d, mode, mode_note, args.min_intron_len)
 
     # Read citations accumulated by rules
     citations_text = read_file(os.path.join(d, "report_citations.txt"))

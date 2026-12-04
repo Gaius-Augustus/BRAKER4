@@ -100,6 +100,7 @@ rule collect_results:
         no_cleanup=config.get('no_cleanup', False),
         mode=lambda w: effective_mode_on_disk(w.sample),
         planned_mode=lambda w: get_braker_mode(w.sample),
+        min_intron_len=config.get("min_intron_len") or "",
         # decision files of the effective path (empty without fallback)
         decisions=lambda w, input: ([] if "mode_decisions" not in input.keys()
                                     else [input.mode_decisions] if isinstance(input.mode_decisions, str)
@@ -350,6 +351,7 @@ rule collect_results:
             -s "{params.sample}" \
             --mode "{params.mode}" \
             --planned-mode "{params.planned_mode}" \
+            --min-intron-len "{params.min_intron_len}" \
             2>/dev/null || echo "[WARNING] HTML report generation failed (non-fatal)"
 
         # Copy BibTeX to results if generated

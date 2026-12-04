@@ -16,10 +16,11 @@ rule create_new_species:
     [PARAMS] min_intron_len = N: a new species gets min_intron_len N and
     splice-site windows small enough for introns of N bp, and the ranges of
     these windows in its metapars.cfg are capped so that optimize_augustus.pl
-    keeps them (scripts/short_intron_params.py; the changes are written to
-    output/{sample}/short_introns.tsv for the report). A species that
-    existed before is not changed; a WARNING says when it cannot use introns
-    of N bp.
+    keeps them (scripts/short_intron_params.py). A species that existed
+    before is not changed; a WARNING says when it cannot use introns of N bp.
+    The changes are recorded in braker4_short_introns.tsv in the species
+    directory, so that the record lasts as long as the species, and copied to
+    output/{sample}/short_introns.tsv for the report.
 
     Input:
         augustus_config: Local copy of AUGUSTUS config directory (dependency)
@@ -118,8 +119,12 @@ rule create_new_species:
         # hints below min_intron_len (39) and its intron model cannot hold
         # introns shorter than its splice-site windows (42 bp with the
         # generic parameters).
+        SPECIES_DIR="$AUGUSTUS_CONFIG_PATH/species/{params.species_name}"
+        SHORT_RECORD="$SPECIES_DIR/braker4_short_introns.tsv"
+        if [ "$SPECIES_EXISTED" = "0" ]; then
+            rm -f "$SHORT_RECORD"
+        fi
         if [ -n "{params.min_intron_len}" ]; then
-            SPECIES_DIR="$AUGUSTUS_CONFIG_PATH/species/{params.species_name}"
             if [ "$SPECIES_EXISTED" = "1" ]; then
                 python3 {script_dir}/short_intron_params.py \
                     --min-intron-len {params.min_intron_len} \
@@ -127,13 +132,20 @@ rule create_new_species:
                     --check-only
             else
                 echo "[INFO] Short introns from {params.min_intron_len} bp (min_intron_len):"
-                mkdir -p output/{wildcards.sample}
                 python3 {script_dir}/short_intron_params.py \
                     --min-intron-len {params.min_intron_len} \
                     --parameters "$SPECIES_DIR/{params.species_name}_parameters.cfg" \
                     --metapars "$SPECIES_DIR/{params.species_name}_metapars.cfg" \
-                    --record output/{wildcards.sample}/short_introns.tsv
+                    --record "$SHORT_RECORD"
             fi
+        fi
+
+        # Copy of the species record for the report, also when the setting
+        # has changed or was removed since the species was created
+        mkdir -p output/{wildcards.sample}
+        rm -f output/{wildcards.sample}/short_introns.tsv
+        if [ -f "$SHORT_RECORD" ]; then
+            cp "$SHORT_RECORD" output/{wildcards.sample}/short_introns.tsv
         fi
 
         # Create marker file
