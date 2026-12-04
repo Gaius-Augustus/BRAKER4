@@ -1186,7 +1186,7 @@ The methods text of the report is counted from intermediate files. In a cleaned 
 
 A run directory made with `no_cleanup = 1` keeps all its files after the add-on run. In a cleaned directory the files of the add-on run outside `results/` are removed again, unless `no_cleanup = 1` is set.
 
-The target of the mode is `output/{sample_name}/results/.addon_done`. A second call does nothing for samples that have it. Delete the file to run the add-on steps of a sample again. Keep `addon = 1` for every later call in such a directory. Without it Snakemake either finds nothing to do or starts the sample again. The value can also be set with the environment variable `BRAKER4_ADDON`.
+The target of the mode is `output/{sample_name}/results/.addon_done`. A second call with the same BRAKER4 version and the same settings does nothing for samples that have it. After an update of BRAKER4 or a changed setting, Snakemake runs the add-on steps again (and only those); `--rerun-triggers mtime` avoids this. Delete the file to run the add-on steps of a sample again. Keep `addon = 1` for every later call in such a directory. Without it Snakemake either finds nothing to do or starts the sample again. The value can also be set with the environment variable `BRAKER4_ADDON`.
 
 ### auto_mode_fallback
 
