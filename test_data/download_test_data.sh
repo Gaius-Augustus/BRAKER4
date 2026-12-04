@@ -163,7 +163,7 @@ fi
 # ============================================================================
 # FANTASIA-Lite container + ProtT5 HuggingFace cache (optional, GPU or CPU)
 # ============================================================================
-# This block is intentionally OPT-IN -- the SIF is ~6 GB and the ProtT5 weights
+# This block is intentionally OPT-IN -- the SIF is ~6.5 GB and the ProtT5 weights
 # are another ~5 GB, and FANTASIA-Lite is the most fragile component
 # of BRAKER4 (validated only on an A100 in the Hoff lab). Set
 # BRAKER4_DOWNLOAD_FANTASIA=1 to stage both, otherwise this section is skipped.
@@ -180,7 +180,9 @@ if [ "${BRAKER4_DOWNLOAD_FANTASIA:-0}" = "1" ]; then
     FANTASIA_DIR="$(cd "$TESTDATA_DIR/.." && pwd)/shared_data/fantasia"
     FANTASIA_SIF="$FANTASIA_DIR/fantasia_lite.sif"
     FANTASIA_HF_CACHE="$FANTASIA_DIR/hf_cache"
-    FANTASIA_IMAGE="docker://katharinahoff/fantasia_for_brain:lite.v1.0.0"
+    # Same image as FANTASIA_IMAGE in the Snakefile (FANTASIA-Lite's GHCR SIF,
+    # commit a36aed3); keep the two in step.
+    FANTASIA_IMAGE="oras://ghcr.io/cbbio/fantasia-lite:sha-a36aed33328658c50a037e947c0c6bcb377996c8"
 
     mkdir -p "$FANTASIA_DIR" "$FANTASIA_HF_CACHE"
 
@@ -200,7 +202,7 @@ if [ "${BRAKER4_DOWNLOAD_FANTASIA:-0}" = "1" ]; then
     fi
 
     if [ ! -f "$FANTASIA_SIF" ]; then
-        echo "Pulling FANTASIA-Lite container (~6 GB)..."
+        echo "Pulling FANTASIA-Lite container (~6.5 GB)..."
         echo "  Image: $FANTASIA_IMAGE"
         echo "  Target: $FANTASIA_SIF"
         singularity pull "$FANTASIA_SIF" "$FANTASIA_IMAGE"
@@ -209,23 +211,32 @@ if [ "${BRAKER4_DOWNLOAD_FANTASIA:-0}" = "1" ]; then
         echo "FANTASIA-Lite container already exists: $FANTASIA_SIF"
     fi
 
-    # Pre-cache the ProtT5 weights inside the SIF so HF_HUB_OFFLINE=1 works at
-    # pipeline runtime. The download is ~5 GB and only happens once per host.
-    if [ ! -d "$FANTASIA_HF_CACHE/hub" ] && [ -z "$(ls -A "$FANTASIA_HF_CACHE" 2>/dev/null)" ]; then
-        echo "Pre-caching ProtT5 weights (Rostlab/prot_t5_xl_uniref50, ~5 GB)..."
+    # Pre-cache the ProtT5 weights so HF_HUB_OFFLINE=1 works at pipeline
+    # runtime. The image pins the ProtT5 revision it loads, and the rule
+    # requires exactly that snapshot, so the revision is read from the image.
+    # The download is ~5 GB and only happens once per host and revision.
+    PROT_T5_REV=$(singularity exec --cleanenv "$FANTASIA_SIF" \
+        /opt/fantasia/venv/bin/python -c \
+        "from generate_embeddings import MODEL_REGISTRY as R; print(R['prot_t5']['revision'])" \
+        | tail -n 1)
+    PROT_T5_SNAPSHOT="$FANTASIA_HF_CACHE/hub/models--Rostlab--prot_t5_xl_uniref50/snapshots/$PROT_T5_REV"
+    if [ ! -f "$PROT_T5_SNAPSHOT/config.json" ]; then
+        echo "Pre-caching ProtT5 weights (Rostlab/prot_t5_xl_uniref50 revision $PROT_T5_REV, ~5 GB)..."
         echo "  Target: $FANTASIA_HF_CACHE"
-        HF_HOME="$FANTASIA_HF_CACHE" singularity exec \
+        singularity exec --cleanenv \
             -B "$FANTASIA_HF_CACHE":"$FANTASIA_HF_CACHE" \
             "$FANTASIA_SIF" \
-            python3 -c "
+            env HF_HOME="$FANTASIA_HF_CACHE" HF_HUB_DISABLE_TELEMETRY=1 \
+            /opt/fantasia/venv/bin/python -c "
 from transformers import T5Tokenizer, T5EncoderModel
-T5Tokenizer.from_pretrained('Rostlab/prot_t5_xl_uniref50')
-T5EncoderModel.from_pretrained('Rostlab/prot_t5_xl_uniref50')
+rev = '$PROT_T5_REV'
+T5Tokenizer.from_pretrained('Rostlab/prot_t5_xl_uniref50', revision=rev)
+T5EncoderModel.from_pretrained('Rostlab/prot_t5_xl_uniref50', revision=rev)
 print('ProtT5 weights cached.')
 "
         echo "  Cache populated: $(du -sh "$FANTASIA_HF_CACHE" | cut -f1)"
     else
-        echo "ProtT5 HuggingFace cache already populated: $FANTASIA_HF_CACHE"
+        echo "ProtT5 revision $PROT_T5_REV already cached: $FANTASIA_HF_CACHE"
     fi
 
     echo ""

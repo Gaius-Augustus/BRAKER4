@@ -12,11 +12,11 @@ rules/common.smk):
   GeneMark-ETP run)
 
 Authors: Henning Krall, Katharina J. Hoff
-Version: 0.8.4-beta
+Version: 0.8.5-beta
 """
 
 __author__ = "Henning Krall,Katharina J. Hoff"
-__version__ = "0.8.4-beta"
+__version__ = "0.8.5-beta"
 
 import pandas as pd
 import configparser
@@ -443,6 +443,12 @@ config['fantasia'] = {
     'max_runtime':      config_parser.get('fantasia', 'max_runtime',
                                           fallback=str(config['slurm_args']['max_runtime'])),
 }
+# FANTASIA-Lite image: the Apptainer SIF that CBBIO/FANTASIA-Lite publishes on
+# GHCR, pinned to the commit tag of FANTASIA-Lite main a36aed3 (2026-11-26;
+# 1.2.0 plus the FAISS lookup backend and neighbor_rank in raw results).
+# Not pulled by Snakemake: [fantasia] sif is the path of a pre-pulled copy.
+FANTASIA_IMAGE = "oras://ghcr.io/cbbio/fantasia-lite:sha-a36aed33328658c50a037e947c0c6bcb377996c8"
+FANTASIA_LOOKUP_URL = "https://zenodo.org/records/21485626/files/fantasia_lite_data_folder.tgz"
 if config['fantasia']['device'] not in ('gpu', 'cpu'):
     raise ValueError(
         f"fantasia.device must be 'gpu' or 'cpu', got {config['fantasia']['device']!r}"
@@ -452,7 +458,7 @@ if config['run_fantasia']:
         raise ValueError(
             "fantasia.enable=1 but fantasia.sif is empty. Set the path to the "
             "FANTASIA-Lite Singularity image (pre-pulled from "
-            "docker://katharinahoff/fantasia_for_brain:lite.v1.0.0) in config.ini "
+            f"{FANTASIA_IMAGE}) in config.ini "
             "[fantasia] sif=, or via BRAKER4_FANTASIA_SIF. You can stage both "
             "the SIF and the ProtT5 cache by running:\n"
             "    BRAKER4_DOWNLOAD_FANTASIA=1 bash test_data/download_test_data.sh"
@@ -463,7 +469,7 @@ if config['run_fantasia']:
             f"{config['fantasia']['sif']}\n"
             "BRAKER4 will not start a run that would only fail later inside the "
             "FANTASIA rule. Either pre-pull the image yourself with "
-            "`singularity pull <path> docker://katharinahoff/fantasia_for_brain:lite.v1.0.0`, "
+            f"`singularity pull <path> {FANTASIA_IMAGE}`, "
             "or run:\n"
             "    BRAKER4_DOWNLOAD_FANTASIA=1 bash test_data/download_test_data.sh"
         )
@@ -487,7 +493,8 @@ if config['run_fantasia']:
     if not config['fantasia']['lookup_dir']:
         raise ValueError(
             "fantasia.enable=1 but fantasia.lookup_dir is empty. Download the "
-            "FANTASIA V1 lookup bundle from Zenodo record 17720428 and set "
+            "FANTASIA-Lite V1 lookup bundle from Zenodo (DOI "
+            "10.5281/zenodo.19742925) and set "
             "fantasia.lookup_dir to the extracted directory in config.ini, or "
             "via BRAKER4_FANTASIA_LOOKUP_DIR."
         )
@@ -496,7 +503,7 @@ if config['run_fantasia']:
             f"fantasia.enable=1 but the configured lookup_dir does not exist: "
             f"{config['fantasia']['lookup_dir']}\n"
             "Download the FANTASIA V1 lookup bundle from "
-            "https://zenodo.org/records/17720428/files/fantasia_lite_data_folder.zip "
+            f"{FANTASIA_LOOKUP_URL} "
             "and extract it to that path."
         )
 

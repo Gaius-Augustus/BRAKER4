@@ -247,7 +247,9 @@ rule collect_results:
             for f in "$OUTDIR"/fantasia/results.csv \
                      "$OUTDIR"/fantasia/fantasia_summary.txt \
                      "$OUTDIR"/fantasia/fantasia_go_categories.png \
-                     "$OUTDIR"/fantasia/failed_sequences.csv; do
+                     "$OUTDIR"/fantasia/failed_sequences.csv \
+                     "$OUTDIR"/fantasia/model_provenance.yaml \
+                     "$OUTDIR"/fantasia/run_metadata.yaml; do
                 if [ -f "$f" ]; then
                     cp "$f" "$RESULTS/quality_control/fantasia/"
                 fi
