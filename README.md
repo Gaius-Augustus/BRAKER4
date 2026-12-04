@@ -1028,6 +1028,17 @@ What is lost without the setting, and what the setting changes:
 
 The changes of the AUGUSTUS parameters are listed in `logs/<sample>/create_new_species/create_new_species.log` and in the methods text of the report. Only a species that BRAKER4 creates is changed. If the species already exists (a run directory used before without the setting), BRAKER4 leaves it as it is and writes a WARNING to that log when it cannot use introns of N bp; start in a new directory then.
 
+Effect on two ciliates (2026-12-04; same code and containers, run once without and once with the setting; RNA-Seq BAM files aligned with STAR `--alignIntronMin 10`; scored with gffcompare against the GenBank annotations):
+
+| Species, mode | `min_intron_len` | Intron hints below 39 bp | Intron Sn / Pr | Exon Sn / Pr | Transcript Sn / Pr | compleasm missing |
+|---|---|---|---|---|---|---|
+| *Paramecium bursaria* 186b, ET (code 6) | empty | 2,726 | 67.7 / 74.0 | 53.5 / 59.4 | 28.2 / 33.0 | 23.2% |
+| | 20 | 33,672 | 70.8 / 74.2 | 56.8 / 60.9 | 32.9 / 36.9 | 22.9% |
+| *Stentor coeruleus*, ETP | empty | 762 | 36.1 / 85.6 | 66.1 / 82.9 | 74.8 / 82.3 | 15.1% |
+| | 15 | 15,888 | 80.8 / 86.5 | 82.2 / 84.0 | 82.6 / 83.1 | 15.2% |
+
+Without the setting, `optimize_augustus.pl` had already shrunk the splice-site windows of both species, so the gain comes mostly from the intron hints that bam2hints no longer discards.
+
 Limitations:
 
 - **GeneMark** (ES, ET, EP, ETP) does not predict introns shorter than 20 bp (`intron_DUR` in its configuration). With N below 20, such introns reach the gene set through AUGUSTUS and the RNA-Seq hints only, and the AUGUSTUS training genes, which come from GeneMark, have none.
