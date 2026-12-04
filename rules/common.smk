@@ -409,8 +409,8 @@ def effective_has_transcripts(sample):
 
 def get_ena_settings(sample):
     """ENA export columns of a sample (optional): locus_tag prefix, taxid,
-    seqid map. Empty strings when not set. pandas reads a taxid column with
-    gaps as float, so 3702.0 is turned back into '3702'."""
+    seqid map, NCBI assembly report. Empty strings when not set. pandas reads
+    a taxid column with gaps as float, so 3702.0 is turned back into '3702'."""
     row = samples_df[samples_df["sample_name"] == sample].iloc[0]
 
     def cell(name):
@@ -425,6 +425,7 @@ def get_ena_settings(sample):
         "locus_tag_prefix": cell("ena_locus_tag_prefix"),
         "taxid": cell("ena_taxid"),
         "seqid_map": cell("ena_seqid_map"),
+        "assembly_report": cell("ena_assembly_report"),
     }
 
 
@@ -501,8 +502,11 @@ def validate_samples():
                                  f"got '{ena['taxid']}'")
             if ena["seqid_map"] and not os.path.isfile(ena["seqid_map"]):
                 raise ValueError(f"{sample}: ena_seqid_map file not found: {ena['seqid_map']}")
-        elif ena["taxid"] or ena["seqid_map"]:
-            print(f"  WARNING: {sample} has ena_taxid/ena_seqid_map but no ena_locus_tag_prefix; "
+            if ena["assembly_report"] and not os.path.isfile(ena["assembly_report"]):
+                raise ValueError(f"{sample}: ena_assembly_report file not found: "
+                                 f"{ena['assembly_report']}")
+        elif ena["taxid"] or ena["seqid_map"] or ena["assembly_report"]:
+            print(f"  WARNING: {sample} has ena_taxid/ena_seqid_map/ena_assembly_report but no ena_locus_tag_prefix; "
                   f"no ENA GFF3 is written")
 
         # Rule 8: Alternative translation tables only supported in ES/ET/EP modes

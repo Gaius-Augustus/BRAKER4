@@ -7,7 +7,10 @@ Runs only for samples with ena_locus_tag_prefix in samples.csv. Optional
 columns: ena_taxid (NCBI taxonomy ID, written as ##species) and
 ena_seqid_map (TSV: BRAKER sequence name, ENA sequence name or accession;
 needed when the genome was submitted under other names, or when a name
-contains a '.' that is not a version suffix).
+contains a '.' that is not a version suffix), ena_assembly_report (NCBI
+assembly report of the submitted assembly, GCA_*_assembly_report.txt:
+sequences are written under their GenBank accessions and their lengths are
+checked against the genome).
 
 Input is braker_with_ncRNA.gff3 when run_ncrna = 1, else braker.gff3.
 scripts/gff3_to_ena.py keeps only INSDC qualifiers, adds locus_tag,
@@ -32,6 +35,9 @@ def _ena_inputs(wildcards):
     seqid_map = get_ena_settings(wildcards.sample)["seqid_map"]
     if seqid_map:
         inputs["seqid_map"] = seqid_map
+    assembly_report = get_ena_settings(wildcards.sample)["assembly_report"]
+    if assembly_report:
+        inputs["assembly_report"] = assembly_report
     return inputs
 
 
@@ -53,6 +59,8 @@ rule export_ena_gff3:
                          if get_ena_settings(w.sample)["taxid"] else ""),
         seqid_map=lambda w, input: (f"--seqid-map {input.seqid_map}"
                                     if "seqid_map" in input.keys() else ""),
+        assembly_report=lambda w, input: (f"--assembly-report {input.assembly_report}"
+                                          if "assembly_report" in input.keys() else ""),
         table=config['translation_table'],
         versions="output/{sample}/software_versions.tsv"
     threads: 1
@@ -66,7 +74,7 @@ rule export_ena_gff3:
             --gff3 {input.gff3} \
             --genome {input.genome} \
             --locus-tag-prefix {params.prefix} \
-            {params.taxid} {params.seqid_map} \
+            {params.taxid} {params.seqid_map} {params.assembly_report} \
             --translation-table {params.table} \
             --software-versions {params.versions} \
             -o {output.gff3} \

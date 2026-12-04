@@ -427,3 +427,101 @@ def test_short_complete_cds_has_inference(tmp_path):
     a = [x for x in rows(out) if x[1] == "CDS"][0][6]
     assert a["inference"].startswith("ab initio prediction:AUGUSTUS")
     assert "complete_cds_lt_25aa\t1" in rep
+
+
+# ---------------------------------------------------------------------------
+# NCBI assembly report, input checks, pseudo from the input
+# ---------------------------------------------------------------------------
+
+def assembly_report(tmp_path, rows, accession="GCA_900000001.1"):
+    """rows: (Sequence-Name, GenBank-Accn, Sequence-Length)."""
+    p = tmp_path / "GCA_assembly_report.txt"
+    lines = ["# Assembly name:  test", f"# GenBank assembly accession: {accession}",
+             "# Sequence-Name\tSequence-Role\tAssigned-Molecule\t"
+             "Assigned-Molecule-Location/Type\tGenBank-Accn\tRelationship\t"
+             "RefSeq-Accn\tAssembly-Unit\tSequence-Length\tUCSC-style-name"]
+    for name, acc, length in rows:
+        lines.append(f"{name}\tunplaced-scaffold\tna\tna\t{acc}\t<>\tna\t"
+                     f"Primary Assembly\t{length}\tna")
+    p.write_text("\n".join(lines) + "\n")
+    return str(p)
+
+
+def test_assembly_report_names_and_lengths(tmp_path):
+    rep_file = assembly_report(tmp_path, [("X1", "CAXYZ010000001.1", 2000),
+                                          ("X2", "CAXYZ010000002.1", 500)])
+    _, out, rep = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                      "--assembly-report", rep_file)
+    assert_ena_shape(out)
+    assert "##sequence-region CAXYZ010000001.1 1 2000" in out
+    assert all(x[0] == "CAXYZ010000001.1" for x in rows(out))
+    assert rep.startswith("assembly_accession\tGCA_900000001.1\n")
+    assert "sequences_length_checked_against_assembly\t1" in rep
+    # the FASTA may already use the accessions
+    _, out, _ = run(tmp_path, SIMPLE.format(sid="CAXYZ010000001.1"),
+                    simple_genome("CAXYZ010000001.1"), "--assembly-report", rep_file)
+    assert "##sequence-region CAXYZ010000001.1 1 2000" in out
+
+
+def test_assembly_report_with_seqid_map(tmp_path):
+    rep_file = assembly_report(tmp_path, [("scf1", "CAXYZ010000001.1", 2000)])
+    m = tmp_path / "map.tsv"
+    m.write_text("ctg.a\tCAXYZ010000001.1\n")
+    _, out, _ = run(tmp_path, SIMPLE.format(sid="ctg.a"), simple_genome("ctg.a"),
+                    "--seqid-map", str(m), "--assembly-report", rep_file)
+    assert "##sequence-region CAXYZ010000001.1 1 2000" in out
+
+
+def test_assembly_report_length_mismatch_and_missing(tmp_path):
+    rep_file = assembly_report(tmp_path, [("X1", "CAXYZ010000001.1", 1999)])
+    res, _, _ = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                    "--assembly-report", rep_file, check=False)
+    assert res.returncode != 0 and "1999 bp in assembly GCA_900000001.1" in res.stderr
+    rep_file = assembly_report(tmp_path, [("X2", "CAXYZ010000002.1", 2000)])
+    res, _, _ = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                    "--assembly-report", rep_file, check=False)
+    assert res.returncode != 0 and "not in assembly GCA_900000001.1" in res.stderr
+
+
+def test_assembly_report_without_accession_line(tmp_path):
+    p = tmp_path / "bad_report.txt"
+    p.write_text("X1\tunplaced-scaffold\tna\tna\tCAXYZ010000001.1\t<>\tna\tPrimary Assembly\t2000\tna\n")
+    res, _, _ = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                    "--assembly-report", str(p), check=False)
+    assert res.returncode != 0 and "GenBank assembly accession" in res.stderr
+
+
+def test_input_checks(tmp_path):
+    # start > end is turned round, an unencoded ';' is joined to the value
+    gff = SIMPLE.format(sid="X1").replace(
+        "gene\t1001\t1072\t.\t+\t.\tID=g1",
+        "gene\t1072\t1001\t.\t+\t.\tID=g1;Note=catalytic domain (part); domain X")
+    _, out, rep = run(tmp_path, gff, simple_genome("X1"))
+    assert_ena_shape(out)
+    assert [x[2:4] for x in rows(out) if x[1] == "gene"] == [(1001, 1072)]
+    assert "input_start_after_end_swapped\t1" in rep
+    assert "input_attribute_unencoded_semicolon\t1" in rep
+    # start 0
+    gff = SIMPLE.format(sid="X1").replace("gene\t1001", "gene\t0")
+    res, _, _ = run(tmp_path, gff, simple_genome("X1"), check=False)
+    assert res.returncode != 0 and "below 1" in res.stderr
+    # CDS on another sequence than its mRNA
+    gff = SIMPLE.format(sid="X1").replace("X1\tAUGUSTUS\tCDS", "X2\tAUGUSTUS\tCDS")
+    res, _, _ = run(tmp_path, gff, simple_genome("X1"), check=False)
+    assert res.returncode != 0 and "its parent g1.t1 on X1" in res.stderr
+
+
+def test_pseudo_from_input(tmp_path):
+    gff = SIMPLE.format(sid="X1").replace("\tCDS\t1001\t1072\t.\t+\t0\tParent=g1.t1",
+                                          "\tCDS\t1001\t1072\t.\t+\t0\tParent=g1.t1;pseudo=true")
+    _, out, rep = run(tmp_path, gff, simple_genome("X1"))
+    assert_ena_shape(out)
+    a = [x for x in rows(out) if x[1] == "CDS"][0][6]
+    assert a["pseudo"] == "true" and "note" not in a
+    assert "product" not in a and "transl_table" not in a
+    assert "pseudo_from_input\t1" in rep
+    gff = SIMPLE.format(sid="X1").replace("\tgene\t", "\tpseudogene\t")
+    _, out, _ = run(tmp_path, gff, simple_genome("X1"))
+    gene = [x for x in rows(out) if x[1] == "gene"][0][6]
+    cds = [x for x in rows(out) if x[1] == "CDS"][0][6]
+    assert gene["pseudo"] == "true" and cds["pseudo"] == "true"
