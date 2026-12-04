@@ -81,7 +81,7 @@ def rows(text):
 
 
 ALLOWED = {"ID", "Parent", "locus_tag", "product", "transl_table", "codon_start",
-           "inference", "partial", "pseudo", "note", "Dbxref"}
+           "inference", "experiment", "partial", "pseudo", "note", "Dbxref"}
 
 
 def assert_ena_shape(text):
@@ -611,3 +611,83 @@ def test_minus_strand_3prime_partial_is_end(tmp_path):
     for t in ("gene", "mRNA", "exon", "CDS"):
         assert [x for x in rows(out) if x[1] == t][0][6]["partial"] == "end"
     assert "partial_3prime\t1" in rep
+
+
+
+# ---------------------------------------------------------------------------
+# GFF3 files not written by BRAKER (source '.', product, evidence in the input)
+# ---------------------------------------------------------------------------
+
+def external_case():
+    """g1: 30 aa, product on the CDS and a Note with an unencoded ';';
+    g2: 30 aa, product on the mRNA only; g3: 16 aa without evidence;
+    g4: 16 aa with an inference of its own. No codon rows, source '.'."""
+    gen = Genome(6000, seed=12)
+    gen.put(1001, "ATG" + codons(gen.rng, 29) + "TAA")    # 1001..1093
+    gen.put(2001, "ATG" + codons(gen.rng, 29) + "TAA")    # 2001..2093
+    gen.put(3001, "ATG" + codons(gen.rng, 15) + "TGA")    # 3001..3051
+    gen.put(4001, "ATG" + codons(gen.rng, 15) + "TAG")    # 4001..4051
+    rows_ = []
+    for gid, a, b, cds_attrs, mrna_attrs in (
+            ("g1", 1001, 1093, ";product=ABC transporter;Note=catalytic domain (part); domain X", ""),
+            ("g2", 2001, 2093, "", ";product=kinase"),
+            ("g3", 3001, 3051, "", ""),
+            ("g4", 4001, 4051, ";inference=similar to AA sequence:UniProtKB:P12345", "")):
+        rows_ += [f"S1\t.\tgene\t{a}\t{b}\t.\t+\t.\tID={gid}",
+                  f"S1\t.\tmRNA\t{a}\t{b}\t.\t+\t.\tID={gid}.t1;Parent={gid}{mrna_attrs}",
+                  f"S1\t.\texon\t{a}\t{b}\t.\t+\t.\tParent={gid}.t1",
+                  f"S1\t.\tCDS\t{a}\t{b}\t.\t+\t0\tID={gid}.cds;Parent={gid}.t1{cds_attrs}"]
+    return "##gff-version 3\n" + "\n".join(rows_) + "\n", ">S1 test\n" + gen.text() + "\n"
+
+
+def test_external_gff3_keeps_annotation(tmp_path):
+    gff, fa = external_case()
+    _, out, rep = run(tmp_path, gff, fa)
+    assert_ena_shape(out)
+    cds = {x[6]["Parent"]: x[6] for x in rows(out) if x[1] == "CDS"}
+    assert sorted(cds) == ["g1.t1", "g2.t1", "g4.t1"]          # g3: 16 aa, no evidence
+    assert cds["g1.t1"]["product"] == "ABC transporter"
+    assert cds["g1.t1"]["note"] == "catalytic domain (part)%3B domain X"
+    assert cds["g2.t1"]["product"] == "kinase"
+    # source '.': no program in /inference
+    assert cds["g1.t1"]["inference"] == "ab initio prediction"
+    # the input inference is kept and counts as evidence for the short CDS
+    assert cds["g4.t1"]["inference"] == "similar to AA sequence:UniProtKB:P12345"
+    assert "product_from_input\t2" in rep
+    assert "short_cds_kept_with_input_evidence\t1" in rep
+    assert "dropped_short_cds_without_hint_support\t1" in rep
+    assert "inference_without_source_column\t2" in rep
+
+
+def test_external_gff3_inference_program(tmp_path):
+    gff, fa = external_case()
+    _, out, _ = run(tmp_path, gff, fa, "--inference-program", "EVidenceModeler:2.1")
+    cds = {x[6]["Parent"]: x[6] for x in rows(out) if x[1] == "CDS"}
+    assert cds["g1.t1"]["inference"] == "ab initio prediction:EVidenceModeler:2.1"
+    assert cds["g4.t1"]["inference"] == "similar to AA sequence:UniProtKB:P12345"
+
+
+def test_braker_source_ignores_inference_program(tmp_path):
+    _, out, rep = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                      "--inference-program", "OTHER")
+    a = [x for x in rows(out) if x[1] == "CDS"][0][6]
+    assert a["inference"].startswith("ab initio prediction:AUGUSTUS")
+    assert a["product"] == "hypothetical protein"
+    assert "product_from_input" not in rep
+
+
+def test_locus_tag_numbering(tmp_path):
+    gff, fa = external_case()          # three genes are written
+    _, out, _ = run(tmp_path, gff, fa)
+    tags = sorted({x[6]["locus_tag"] for x in rows(out)})
+    assert tags == ["BRKTEST_000010", "BRKTEST_000020", "BRKTEST_000030"]
+    _, out, _ = run(tmp_path, gff, fa, "--locus-tag-start", "1", "--locus-tag-step", "1",
+                    "--locus-tag-digits", "5")
+    tags = sorted({x[6]["locus_tag"] for x in rows(out)})
+    assert tags == ["BRKTEST_00001", "BRKTEST_00002", "BRKTEST_00003"]
+    assert "BRKTEST_00001\n" in (tmp_path / "ids.tsv").read_text()
+    res, _, _ = run(tmp_path, gff, fa, "--locus-tag-start", "95", "--locus-tag-step", "5",
+                    "--locus-tag-digits", "2", check=False)
+    assert res.returncode != 0 and "do not fit into 2 digits" in res.stderr
+    res, _, _ = run(tmp_path, gff, fa, "--locus-tag-step", "0", check=False)
+    assert res.returncode != 0 and "--locus-tag-step >= 1" in res.stderr

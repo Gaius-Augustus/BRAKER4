@@ -106,6 +106,14 @@ skip_busco = 0
 run_omark = 0
 ; Genetic code table: 1 = standard, 6 = ciliate (TGA is the only stop codon). Other tables are refused; 6 works in ES/ET/EP mode only.
 translation_table = 1
+; Locus tags in the ENA GFF3 export (samples with ena_locus_tag_prefix in
+; samples.csv): PREFIX_<number>, numbered in genome order from
+; ena_locus_tag_start in steps of ena_locus_tag_step, zero-padded to
+; ena_locus_tag_digits (0 = as many as needed, at least 6). The defaults give
+; PREFIX_000010, PREFIX_000020, ...; start 1, step 1, digits 5 give PREFIX_00001.
+ena_locus_tag_start = 10
+ena_locus_tag_step = 10
+ena_locus_tag_digits = 0
 ; GC donor splice site probability for GeneMark (ES/EP modes).
 gc_donor = 0.001
 ; Non-canonical splice sites passed to AUGUSTUS and kept in the ET-mode

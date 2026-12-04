@@ -555,6 +555,9 @@ use_compleasm_hints = 1             # 0 to keep BUSCO CDSpart hints out of AUGUS
 skip_busco = 0                      # set to 1 to skip the (slow) full BUSCO pipeline
 run_omark = 0                       # set to 1 to run OMArk (requires LUCA.h5 database, ~8.8 GB)
 translation_table = 1               # genetic code table (1=standard, 6=ciliate); only ES/ET/EP modes
+ena_locus_tag_start = 10            # ENA export: number of the first locus tag
+ena_locus_tag_step = 10             # ENA export: step between locus tag numbers
+ena_locus_tag_digits = 0            # ENA export: digits of the locus tag number (0 = as many as needed, at least 6)
 gc_donor = 0.001                    # GC donor splice site probability for GeneMark (ES/EP modes)
 allow_hinted_splicesites = gcag,atac # non-canonical splice sites for AUGUSTUS and for the ET intron hints (comma-separated)
 augustus_chunksize = 3000000        # genome chunk size (bp) for parallel AUGUSTUS prediction
@@ -1133,6 +1136,10 @@ This option is passed to GeneMark (`--gcode`) and AUGUSTUS (`translation_table` 
 
 **Important:** Alternative translation tables are only supported in **ES**, **ET**, and **EP** modes. GeneMark-ETP has no genetic code option, and the GeneMarkS-T it runs on the assembled transcripts (`gmst.pl`) supports codes 1, 4 and 11 only; both always use the standard code. The pipeline therefore exits with an error if `translation_table` is set to a non-standard value with ETP, IsoSeq, or dual mode input data.
 
+### ena_locus_tag_start, ena_locus_tag_step and ena_locus_tag_digits
+
+Numbering of the locus tags in the ENA GFF3 export (samples with `ena_locus_tag_prefix` in `samples.csv`). Genes are numbered in genome order from `ena_locus_tag_start` in steps of `ena_locus_tag_step`, zero-padded to `ena_locus_tag_digits` digits. The defaults (`10`, `10`, `0` = as many digits as needed, at least 6) give `PREFIX_000010`, `PREFIX_000020`, ...; a step of 10 leaves room for genes added later. `start = 1`, `step = 1`, `digits = 5` give `PREFIX_00001`, `PREFIX_00002`, ... BRAKER4 stops if the numbers do not fit into the given digits. The environment variables are `BRAKER4_ENA_LOCUS_TAG_START`, `BRAKER4_ENA_LOCUS_TAG_STEP` and `BRAKER4_ENA_LOCUS_TAG_DIGITS`; the script takes `--locus-tag-start`, `--locus-tag-step` and `--locus-tag-digits`.
+
 ### gc_donor
 
 GC donor splice site probability threshold for GeneMark (passed as `--gc_donor`). Default is `0.001`. This controls how aggressively GeneMark looks for non-canonical GC-AG splice sites. Only applies to ES and EP modes (ET and ETP infer splice sites from RNA-Seq evidence). Set to `0` to disable GC-AG donor recognition in GeneMark.
@@ -1521,13 +1528,24 @@ The export:
 
 -   keeps only INSDC qualifiers (`locus_tag`, `product`, `transl_table`, `inference`, `codon_start`, `partial`, `pseudo`, `note`, `Dbxref`); every protein has the product `hypothetical protein` and an `inference` of `ab initio prediction:AUGUSTUS:<version>` (or GeneMark);
 -   leaves out complete CDS shorter than 25 amino acids unless their transcript has hint support in `gene_support.tsv` (at least one intron or exon supported). ENA accepts such short CDS only with evidence; the ones kept carry the `inference` above. Partial CDS are not affected;
--   assigns locus tags `PREFIX_000010`, `PREFIX_000020`, ... in genome order, on each gene and all its parts;
+-   assigns locus tags `PREFIX_000010`, `PREFIX_000020`, ... in genome order, on each gene and all its parts (numbering set by `ena_locus_tag_start`, `ena_locus_tag_step` and `ena_locus_tag_digits`, see above);
 -   drops `start_codon`, `stop_codon` and `intron` rows, and includes the stop codon in the CDS;
 -   marks models without a start or stop codon in the genome as `partial`, in biological orientation as the ENA GFF3 page specifies (`start` is the 5' end, on the minus strand the higher coordinate). ENA's validator gff3tools reads it this way from version 6.0.0 on; gff3tools 5.5.1, bundled with Webin-CLI 11.0.0, accepts the file but adds partial markers of its own on minus-strand partial CDS;
 -   names tRNAs `tRNA-Xxx` and leaves out features ENA rejects: tRNAs outside 50-150 bp, tRNAs inside a CDS, and rRNAs overlapping a CDS or another rRNA on the same strand. They are listed in `braker.ena.report.txt`.
 -   with `ena_assembly_report`, writes each sequence under its GenBank accession and stops if a sequence with features is missing from the assembly or differs in length from it (the annotation must be made on the submitted sequences);
 -   stops on coordinates below 1 and on features whose parent is on another sequence; turns round start > end and joins a value cut at an unencoded `;` back together, and counts both in the report;
 -   keeps `pseudo=true` from the input (and gene type `pseudogene`): such a CDS is written as `pseudo`, without `product` and `transl_table`.
+
+`scripts/gff3_to_ena.py` also converts GFF3 files that BRAKER did not write (standard library only, no BRAKER installation needed). It needs the GFF3 and the genome FASTA; `--assembly-report` checks the sequences against the submitted assembly. For such files it keeps `product` and `note` of the input CDS (or `product` of the mRNA) and uses `hypothetical protein` only where there is none, keeps `inference` and `experiment` of the input CDS (they count as evidence for complete CDS below 25 amino acids), and takes the program for `inference` from `--inference-program PROGRAM[:VERSION]` when the source column is `.`:
+
+```bash
+python3 scripts/gff3_to_ena.py --gff3 annotation.gff3 --genome GCA_x_genomic.fna \
+    --locus-tag-prefix PREFIX --taxid 1234 --assembly-report GCA_x_assembly_report.txt \
+    --locus-tag-start 1 --locus-tag-step 1 --locus-tag-digits 5 \
+    --inference-program PROGRAM:VERSION -o annotation.ena.gff3 --report annotation.ena.report.txt
+```
+
+Without `--gene-support`, complete CDS below 25 amino acids that carry no `inference` or `experiment` of their own are left out.
 
 Submission is done by you:
 
