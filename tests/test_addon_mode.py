@@ -268,7 +268,8 @@ def test_addon_mode_without_decisions_is_planned_mode(tmp_path, monkeypatch):
 
 def _versions_awk():
     text = open(ADDON).read()
-    m = re.search(r"awk -F'\\t' -v addon=\"\{params\.pipeline_version\}\" '(.+?)' \"\$OUTDIR/software_versions\.tsv\"",
+    m = re.search(r"awk -F'\\t' -v addon=\"\{params\.pipeline_version\}\" -v rerun=\"\{params\.ncrna_rerun\}\" "
+                  r"'(.+?)' \"\$OUTDIR/software_versions\.tsv\"",
                   text, re.S)
     return m.group(1).replace("{{", "{").replace("}}", "}")
 
@@ -296,6 +297,51 @@ def test_versions_of_the_finished_run_are_kept(tmp_path):
                    "tRNAscan-SE": "2.0.12",
                    "FANTASIA-Lite": "1.2",
                    "BRAKER4 add-on run": "0.8.7-beta"}
+
+@pytest.mark.parametrize("rerun", ["True", "False"])
+def test_barrnap_version_of_an_old_run(tmp_path, rerun):
+    """Old runs made the rRNA genes with barrnap. Its version line goes when
+    the add-on run made them again with pybarrnap, and stays otherwise."""
+    versions = tmp_path / "software_versions.tsv"
+    lines = "AUGUSTUS\t3.5.0\nbarrnap\t0.9\nBRAKER4 pipeline\t0.5.0-beta\n"
+    if rerun == "True":
+        lines += "pybarrnap\t0.5.1\n"
+    versions.write_text(lines)
+    out = subprocess.run(["awk", "-F\t", "-v", "addon=0.8.8-beta", "-v", f"rerun={rerun}",
+                          _versions_awk(), str(versions)],
+                         capture_output=True, text=True, check=True)
+    names = {line.split("\t", 1)[0] for line in out.stdout.splitlines()}
+    assert ("barrnap" in names) == (rerun == "False")
+    assert ("pybarrnap" in names) == (rerun == "True")
+
+
+# -------------------------------------------------------------- citations
+
+def _citation_block():
+    """Shell lines of addon_collect that bring back the citations."""
+    text = open(ADDON).read()
+    start = text.index("        source {script_dir}/report_citations.sh")
+    end = text.index("        export PATH=/opt/conda/bin:$PATH", start)
+    block = text[start:end].replace("{{", "{").replace("}}", "}")
+    return block.replace("{script_dir}", os.path.join(ROOT, "scripts"))
+
+
+@pytest.mark.parametrize("rerun", ["True", "False"])
+def test_barrnap_citation_of_an_old_run(tmp_path, rerun):
+    """The key barrnap of an old run is cited again unless the add-on run
+    replaced the rRNA genes; no key of an old run is unknown to cite()."""
+    out = tmp_path / "output" / "s"
+    results = out / "results"
+    results.mkdir(parents=True)
+    (results / "braker_citations.bib").write_text(
+        "@unpublished{braker4,\n  title = {x}\n}\n\n@software{barrnap,\n  title = {y}\n}\n")
+    script = (f'set -euo pipefail\nOUTDIR="{out}"\nRESULTS="{results}"\n'
+              + _citation_block().replace("{params.ncrna_rerun}", rerun))
+    done = subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True)
+    assert "Unknown citation key" not in done.stderr
+    keys = re.findall(r"^@\w+\{([^,]+),", (out / "report_citations.bib").read_text(), re.M)
+    assert keys == (["braker4"] if rerun == "True" else ["braker4", "barrnap"])
+
 
 
 # ------------------------------------------------- report of a finished run

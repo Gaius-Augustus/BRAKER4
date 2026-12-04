@@ -1186,6 +1186,8 @@ The methods text of the report is counted from intermediate files. In a cleaned 
 
 A run directory made with `no_cleanup = 1` keeps all its files after the add-on run. In a cleaned directory the files of the add-on run outside `results/` are removed again, unless `no_cleanup = 1` is set.
 
+Runs of older BRAKER4 versions can be used. The file names in `results/` and the sentences at which the methods text of the report is cut are the same since 0.1.0-beta. Runs up to 0.5.0-beta differ in two points. If BRAKER4 masked their genome, `results/genome.fa.gz` is the genome without the soft-masking; pybarrnap, tRNAscan-SE and Infernal give the same output with and without it, so the ncRNA annotation is not affected. Their rRNA genes come from barrnap; with `run_ncrna = 1` pybarrnap predicts them again, and the version and the citation of barrnap are taken out of `software_versions.tsv` and the report. The gene set is not touched, so fixes of the gene prediction that came after the old version are not in it. They need a new run.
+
 The target of the mode is `output/{sample_name}/results/.addon_done`. A second call with the same BRAKER4 version and the same settings does nothing for samples that have it. After an update of BRAKER4 or a changed setting, Snakemake runs the add-on steps again (and only those); `--rerun-triggers mtime` avoids this. Delete the file to run the add-on steps of a sample again. Keep `addon = 1` for every later call in such a directory. Without it Snakemake either finds nothing to do or starts the sample again. The value can also be set with the environment variable `BRAKER4_ADDON`.
 
 ### auto_mode_fallback
