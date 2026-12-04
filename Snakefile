@@ -12,11 +12,11 @@ rules/common.smk):
   GeneMark-ETP run)
 
 Authors: Henning Krall, Katharina J. Hoff
-Version: 0.8.7-beta
+Version: 0.8.8-beta
 """
 
 __author__ = "Henning Krall,Katharina J. Hoff"
-__version__ = "0.8.7-beta"
+__version__ = "0.8.8-beta"
 
 import pandas as pd
 import configparser
@@ -67,6 +67,7 @@ _env_overrides = {
     'BRAKER4_RUN_OMARK':                      ('PARAMS', 'run_omark'),
     'BRAKER4_OMAMER_DB':                      ('OMARK', 'omamer_db'),
     'BRAKER4_NO_CLEANUP':                     ('PARAMS', 'no_cleanup'),
+    'BRAKER4_ADDON':                          ('PARAMS', 'addon'),
     'BRAKER4_AUTO_MODE_FALLBACK':             ('PARAMS', 'auto_mode_fallback'),
     'BRAKER4_FALLBACK_MIN_INTRONS':           ('PARAMS', 'fallback_min_introns'),
     'BRAKER4_TRANSLATION_TABLE':              ('PARAMS', 'translation_table'),
@@ -311,6 +312,13 @@ config['omamer_db'] = config_parser.get(
 
 config['no_cleanup'] = config_parser.getboolean(
     'PARAMS', 'no_cleanup', fallback=False
+)
+
+# Add-on mode for finished runs: ncRNA annotation, FANTASIA-Lite, the ENA
+# export and the report run on the gene set in output/<sample>/results/;
+# no other step runs (rules/postprocessing/addon.smk, README "Add-on mode").
+config['addon'] = config_parser.getboolean(
+    'PARAMS', 'addon', fallback=False
 )
 
 # Automatic mode fallback (default on): a sample whose evidence is too thin
@@ -673,240 +681,271 @@ if config['min_intron_len'] is not None and config['min_intron_len'] < 20:
           "does not predict introns shorter than 20 bp. Shorter introns reach AUGUSTUS "
           "through the RNA-Seq hints only, and its training genes come from GeneMark.")
 
-# Print what will be included
-# Compute per-sample modes for accurate reporting
-_MODES = {get_braker_mode(s) for s in SAMPLES}
+# Add-on mode ([PARAMS] addon = 1, see rules/postprocessing/addon.smk): the
+# gene set of a finished run is taken from output/<sample>/results/ and only
+# ncRNA annotation, FANTASIA-Lite, the ENA export and the report run. None of
+# the rule files of alignment, repeat masking, GeneMark, AUGUSTUS training
+# and prediction, TSEBRA, UTRs or QC is included in this mode, so no change
+# of a rule, a container image or a parameter can start one of these steps.
+ADDON = config['addon']
 
-print("\nIncluding rules based on detected data types:")
-if GLOBAL_DATA_TYPES['has_sra']:
-    print("  ✓ SRA download (prefetch + fastq-dump)")
-if GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']:
-    if config['rnaseq_aligner'] == 'rustar':
-        print("  ✓ rustar alignment (two-pass)")
-    else:
-        print("  ✓ HISAT2 alignment")
-if GLOBAL_DATA_TYPES['needs_bam_sorting']:
-    print("  ✓ BAM sorting and validation")
-if config['min_intron_len'] is not None:
-    print(f"  ✓ short introns from {config['min_intron_len']} bp (min_intron_len)")
-if 'et' in _MODES:
-    print("  ✓ RNA-Seq hints generation (bam2hints)")
-    print("  ✓ GeneMark-ET training")
-if _MODES & {'etp', 'isoseq', 'dual'}:
-    print("  ✓ GeneMark-ETP (combined transcript + protein training)")
-if 'dual' in _MODES:
-    print("  ✓ Dual-ETP mode (combined short-read + IsoSeq GeneMark-ETP run)")
-if 'ep' in _MODES:
-    print("  ✓ Protein hints generation (ProtHint)")
-    print("  ✓ GeneMark-ES (ab initio seeds)")
-    print("  ✓ GeneMark-EP (protein evidence training)")
-if 'es' in _MODES:
-    print("  ✓ GeneMark-ES (ab initio, no evidence)")
-if GLOBAL_DATA_TYPES['has_varus']:
-    print("  ✓ VARUS sampling and alignment (SRA runs and/or local FASTQ)")
-if GLOBAL_DATA_TYPES['has_isoseq_fastq']:
-    print("  ✓ minimap2 IsoSeq FASTQ/FASTA alignment")
-if GLOBAL_DATA_TYPES['needs_masking']:
-    if config['masking_tool'] == 'red':
-        print("  ✓ Red repeat masking (fast, no repeat library)")
-    else:
-        print("  ✓ RepeatModeler2 + RepeatMasker (genome masking)")
-if GLOBAL_DATA_TYPES['has_reference_gtf']:
-    print("  ✓ gffcompare evaluation against reference annotation")
-if config['auto_mode_fallback'] and _MODES & {'etp', 'et', 'ep'}:
-    print("  ✓ Automatic mode fallback when the evidence is too thin "
-          "(ETP -> EP -> ES, ET -> ES; auto_mode_fallback = 0 turns it off)")
-print()
+if ADDON:
+    HAS_TRANSCRIPTS = any(get_braker_mode(s) in ('et', 'etp', 'isoseq', 'dual') for s in SAMPLES)
+    RUN_NCRNA = config.get('run_ncrna', False)
+    print("\nAdd-on mode (addon = 1): the gene sets in output/<sample>/results/ are kept.")
+    print("  Alignment, repeat masking, GeneMark, AUGUSTUS, TSEBRA, UTRs and QC do not run.")
+    # header-cleaned genome (and the pre-masked genome of samples.csv)
+    include: "rules/preprocessing/prepare_genome.smk"
+    if RUN_NCRNA:
+        print("  ✓ ncRNA annotation (rRNA, tRNA, Rfam families, lncRNA where a StringTie assembly is left)")
+        include: "rules/ncrna/run_barrnap.smk"
+        include: "rules/ncrna/run_trnascan.smk"
+        include: "rules/ncrna/run_infernal.smk"
+        if HAS_TRANSCRIPTS:
+            include: "rules/ncrna/run_feelnc.smk"
+    if config.get('run_fantasia', False):
+        print("  ✓ FANTASIA-Lite functional annotation (GPU or CPU)")
+        include: "rules/postprocessing/run_fantasia.smk"
+    if any(get_ena_settings(s)["locus_tag_prefix"] for s in SAMPLES):
+        print("  ✓ GFF3 for ENA submission")
+    include: "rules/postprocessing/export_ena_gff3.smk"
+    print("  ✓ Report")
+    include: "rules/postprocessing/addon.smk"
+else:
+    # Print what will be included
+    # Compute per-sample modes for accurate reporting
+    _MODES = {get_braker_mode(s) for s in SAMPLES}
 
-# Include SRA download rules
-if GLOBAL_DATA_TYPES['has_sra']:
-    include: "rules/preprocessing/download_sra.smk"
+    print("\nIncluding rules based on detected data types:")
+    if GLOBAL_DATA_TYPES['has_sra']:
+        print("  ✓ SRA download (prefetch + fastq-dump)")
+    if GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']:
+        if config['rnaseq_aligner'] == 'rustar':
+            print("  ✓ rustar alignment (two-pass)")
+        else:
+            print("  ✓ HISAT2 alignment")
+    if GLOBAL_DATA_TYPES['needs_bam_sorting']:
+        print("  ✓ BAM sorting and validation")
+    if config['min_intron_len'] is not None:
+        print(f"  ✓ short introns from {config['min_intron_len']} bp (min_intron_len)")
+    if 'et' in _MODES:
+        print("  ✓ RNA-Seq hints generation (bam2hints)")
+        print("  ✓ GeneMark-ET training")
+    if _MODES & {'etp', 'isoseq', 'dual'}:
+        print("  ✓ GeneMark-ETP (combined transcript + protein training)")
+    if 'dual' in _MODES:
+        print("  ✓ Dual-ETP mode (combined short-read + IsoSeq GeneMark-ETP run)")
+    if 'ep' in _MODES:
+        print("  ✓ Protein hints generation (ProtHint)")
+        print("  ✓ GeneMark-ES (ab initio seeds)")
+        print("  ✓ GeneMark-EP (protein evidence training)")
+    if 'es' in _MODES:
+        print("  ✓ GeneMark-ES (ab initio, no evidence)")
+    if GLOBAL_DATA_TYPES['has_varus']:
+        print("  ✓ VARUS sampling and alignment (SRA runs and/or local FASTQ)")
+    if GLOBAL_DATA_TYPES['has_isoseq_fastq']:
+        print("  ✓ minimap2 IsoSeq FASTQ/FASTA alignment")
+    if GLOBAL_DATA_TYPES['needs_masking']:
+        if config['masking_tool'] == 'red':
+            print("  ✓ Red repeat masking (fast, no repeat library)")
+        else:
+            print("  ✓ RepeatModeler2 + RepeatMasker (genome masking)")
+    if GLOBAL_DATA_TYPES['has_reference_gtf']:
+        print("  ✓ gffcompare evaluation against reference annotation")
+    if config['auto_mode_fallback'] and _MODES & {'etp', 'et', 'ep'}:
+        print("  ✓ Automatic mode fallback when the evidence is too thin "
+              "(ETP -> EP -> ES, ET -> ES; auto_mode_fallback = 0 turns it off)")
+    print()
 
-# Include the alignment rules for SRA downloads and user-provided FASTQs:
-# HISAT2 (default) or rustar ([PARAMS] rnaseq_aligner)
-if GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']:
-    if config['rnaseq_aligner'] == 'rustar':
-        include: "rules/preprocessing/rustar_align.smk"
-    else:
-        include: "rules/preprocessing/hisat2_align.smk"
+    # Include SRA download rules
+    if GLOBAL_DATA_TYPES['has_sra']:
+        include: "rules/preprocessing/download_sra.smk"
 
-# Include minimap2 alignment rules (for unaligned IsoSeq FASTA/FASTQ)
-if GLOBAL_DATA_TYPES['has_isoseq_fastq']:
-    include: "rules/preprocessing/minimap2_isoseq_align.smk"
-    # Optional minisplice splice-site scoring (improves minimap2 junction detection)
-    if config.get('use_minisplice', False):
-        print("  ✓ minisplice splice-site scoring for IsoSeq alignment")
-        include: "rules/preprocessing/run_minisplice.smk"
+    # Include the alignment rules for SRA downloads and user-provided FASTQs:
+    # HISAT2 (default) or rustar ([PARAMS] rnaseq_aligner)
+    if GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']:
+        if config['rnaseq_aligner'] == 'rustar':
+            include: "rules/preprocessing/rustar_align.smk"
+        else:
+            include: "rules/preprocessing/hisat2_align.smk"
 
-# Include VARUS auto-download rules
-if GLOBAL_DATA_TYPES['has_varus']:
-    include: "rules/preprocessing/run_varus.smk"
+    # Include minimap2 alignment rules (for unaligned IsoSeq FASTA/FASTQ)
+    if GLOBAL_DATA_TYPES['has_isoseq_fastq']:
+        include: "rules/preprocessing/minimap2_isoseq_align.smk"
+        # Optional minisplice splice-site scoring (improves minimap2 junction detection)
+        if config.get('use_minisplice', False):
+            print("  ✓ minisplice splice-site scoring for IsoSeq alignment")
+            include: "rules/preprocessing/run_minisplice.smk"
 
-# Include BAM sorting rules (only for pre-existing BAM files)
-if GLOBAL_DATA_TYPES['has_bam']:
-    include: "rules/genemark/check_bam_sorted.smk"
+    # Include VARUS auto-download rules
+    if GLOBAL_DATA_TYPES['has_varus']:
+        include: "rules/preprocessing/run_varus.smk"
 
-# Include IsoSeq BAM sorting/merging rules (for pre-aligned BAM or minimap2 output)
-if GLOBAL_DATA_TYPES['has_isoseq_bam'] or GLOBAL_DATA_TYPES['has_isoseq_fastq']:
-    include: "rules/preprocessing/check_isoseq_bam.smk"
+    # Include BAM sorting rules (only for pre-existing BAM files)
+    if GLOBAL_DATA_TYPES['has_bam']:
+        include: "rules/genemark/check_bam_sorted.smk"
 
-# Include RNA-Seq hints and GeneMark-ET rules (for short-read RNA-Seq evidence)
-if GLOBAL_DATA_TYPES['has_bam'] or GLOBAL_DATA_TYPES['has_varus'] or GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']:
-    include: "rules/genemark/bam2hints.smk"
-    include: "rules/genemark/join_hints.smk"
-    include: "rules/genemark/filter_introns.smk"
-    include: "rules/genemark/run_genemark_et.smk"
+    # Include IsoSeq BAM sorting/merging rules (for pre-aligned BAM or minimap2 output)
+    if GLOBAL_DATA_TYPES['has_isoseq_bam'] or GLOBAL_DATA_TYPES['has_isoseq_fastq']:
+        include: "rules/preprocessing/check_isoseq_bam.smk"
 
-# Automatic mode fallback (ETP -> EP -> ES, ET -> ES): samples whose mode is
-# decided at run time need the rules of the modes they can fall back to.
-AUTO_MODE_FALLBACK = config['auto_mode_fallback'] and bool(_MODES & {'etp', 'et', 'ep'})
+    # Include RNA-Seq hints and GeneMark-ET rules (for short-read RNA-Seq evidence)
+    if GLOBAL_DATA_TYPES['has_bam'] or GLOBAL_DATA_TYPES['has_varus'] or GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']:
+        include: "rules/genemark/bam2hints.smk"
+        include: "rules/genemark/join_hints.smk"
+        include: "rules/genemark/filter_introns.smk"
+        include: "rules/genemark/run_genemark_et.smk"
 
-# Include GeneMark-ES (needed for EP mode seeding, ES mode, and as the last
-# fallback of ET and EP samples)
-HAS_ES = any(get_braker_mode(s) == 'es' for s in SAMPLES)
-if GLOBAL_DATA_TYPES['has_proteins'] or HAS_ES or (AUTO_MODE_FALLBACK and 'et' in _MODES):
-    include: "rules/genemark/run_genemark_es.smk"
+    # Automatic mode fallback (ETP -> EP -> ES, ET -> ES): samples whose mode is
+    # decided at run time need the rules of the modes they can fall back to.
+    AUTO_MODE_FALLBACK = config['auto_mode_fallback'] and bool(_MODES & {'etp', 'et', 'ep'})
 
-# Include EP mode rules (protein-only evidence)
-if GLOBAL_DATA_TYPES['has_proteins']:
-    include: "rules/genemark/run_prothint.smk"
-    include: "rules/genemark/prepare_genemark_hints_ep.smk"
-    include: "rules/genemark/run_genemark_ep.smk"
-    include: "rules/genemark/run_prothint_iter2.smk"
+    # Include GeneMark-ES (needed for EP mode seeding, ES mode, and as the last
+    # fallback of ET and EP samples)
+    HAS_ES = any(get_braker_mode(s) == 'es' for s in SAMPLES)
+    if GLOBAL_DATA_TYPES['has_proteins'] or HAS_ES or (AUTO_MODE_FALLBACK and 'et' in _MODES):
+        include: "rules/genemark/run_genemark_es.smk"
 
-# Include ETP mode rules (RNA-Seq + proteins combined, also used for IsoSeq and dual mode)
-HAS_ETP = any(get_braker_mode(s) in ('etp', 'isoseq', 'dual') for s in SAMPLES)
-if HAS_ETP:
-    include: "rules/genemark/run_genemark_etp.smk"
+    # Include EP mode rules (protein-only evidence)
+    if GLOBAL_DATA_TYPES['has_proteins']:
+        include: "rules/genemark/run_prothint.smk"
+        include: "rules/genemark/prepare_genemark_hints_ep.smk"
+        include: "rules/genemark/run_genemark_ep.smk"
+        include: "rules/genemark/run_prothint_iter2.smk"
 
-# Dual mode (IsoSeq + short-read RNA-Seq + proteins): one combined GeneMark-ETP run
-HAS_DUAL = any(get_braker_mode(s) == 'dual' for s in SAMPLES)
-if HAS_DUAL:
-    include: "rules/genemark/run_genemark_etp_isoseq.smk"
+    # Include ETP mode rules (RNA-Seq + proteins combined, also used for IsoSeq and dual mode)
+    HAS_ETP = any(get_braker_mode(s) in ('etp', 'isoseq', 'dual') for s in SAMPLES)
+    if HAS_ETP:
+        include: "rules/genemark/run_genemark_etp.smk"
 
-# Evidence checks of the automatic mode fallback (checkpoints)
-if AUTO_MODE_FALLBACK:
-    include: "rules/genemark/check_evidence.smk"
-    # decision files of an earlier call are only valid for the evidence they
-    # were made from (reset_stale_mode_decisions in rules/common.smk)
-    for _fallback_sample in SAMPLES:
-        reset_stale_mode_decisions(_fallback_sample)
+    # Dual mode (IsoSeq + short-read RNA-Seq + proteins): one combined GeneMark-ETP run
+    HAS_DUAL = any(get_braker_mode(s) == 'dual' for s in SAMPLES)
+    if HAS_DUAL:
+        include: "rules/genemark/run_genemark_etp_isoseq.smk"
 
-# GeneMark filtering (always needed, uses mode-dependent input functions)
-include: "rules/genemark/filter_genemark.smk"
+    # Evidence checks of the automatic mode fallback (checkpoints)
+    if AUTO_MODE_FALLBACK:
+        include: "rules/genemark/check_evidence.smk"
+        # decision files of an earlier call are only valid for the evidence they
+        # were made from (reset_stale_mode_decisions in rules/common.smk)
+        for _fallback_sample in SAMPLES:
+            reset_stale_mode_decisions(_fallback_sample)
 
-# Include AUGUSTUS training rules (always needed)
-include: "rules/augustus_training/copy_augustus_config.smk"
-include: "rules/augustus_training/create_new_species.smk"
-include: "rules/augustus_training/convert_to_genbank.smk"
-include: "rules/augustus_training/split_training_set.smk"
-include: "rules/augustus_training/train_augustus.smk"
-include: "rules/augustus_training/optimize_augustus.smk"
+    # GeneMark filtering (always needed, uses mode-dependent input functions)
+    include: "rules/genemark/filter_genemark.smk"
 
-include: "rules/postprocessing/redundancy_removal.smk"
-include: "rules/augustus_training/filter_genes_etraining.smk"
-include: "rules/augustus_training/downsample_training_genes.smk"
-include: "rules/augustus_training/compute_flanking_region.smk"
+    # Include AUGUSTUS training rules (always needed)
+    include: "rules/augustus_training/copy_augustus_config.smk"
+    include: "rules/augustus_training/create_new_species.smk"
+    include: "rules/augustus_training/convert_to_genbank.smk"
+    include: "rules/augustus_training/split_training_set.smk"
+    include: "rules/augustus_training/train_augustus.smk"
+    include: "rules/augustus_training/optimize_augustus.smk"
 
-# Include AUGUSTUS prediction rules
-include: "rules/postprocessing/merge_hints.smk"
-include: "rules/augustus_predict/run_augustus_hints.smk"
-include: "rules/postprocessing/fix_in_frame_stop_codons.smk"
+    include: "rules/postprocessing/redundancy_removal.smk"
+    include: "rules/augustus_training/filter_genes_etraining.smk"
+    include: "rules/augustus_training/downsample_training_genes.smk"
+    include: "rules/augustus_training/compute_flanking_region.smk"
 
-# Include AUGUSTUS iteration 2 for EP mode (ProtHint refinement); ETP samples
-# can fall back to EP mode
-HAS_EP = any(get_braker_mode(s) == 'ep' for s in SAMPLES)
-if HAS_EP or (AUTO_MODE_FALLBACK and 'etp' in _MODES):
-    include: "rules/augustus_predict/run_augustus_hints_iter2.smk"
+    # Include AUGUSTUS prediction rules
+    include: "rules/postprocessing/merge_hints.smk"
+    include: "rules/augustus_predict/run_augustus_hints.smk"
+    include: "rules/postprocessing/fix_in_frame_stop_codons.smk"
 
-# TSEBRA merging (always included, mode-aware per sample)
-include: "rules/postprocessing/run_tsebra.smk"
+    # Include AUGUSTUS iteration 2 for EP mode (ProtHint refinement); ETP samples
+    # can fall back to EP mode
+    HAS_EP = any(get_braker_mode(s) == 'ep' for s in SAMPLES)
+    if HAS_EP or (AUTO_MODE_FALLBACK and 'etp' in _MODES):
+        include: "rules/augustus_predict/run_augustus_hints_iter2.smk"
 
-# best_by_compleasm: BUSCO-driven gene rescue step (enabled by default).
-# Always included so the DAG can flow braker.tsebra.raw.gtf -> braker.tsebra.gtf;
-# when run_best_by_compleasm = 0 the rule just copies the file through.
-include: "rules/postprocessing/best_by_compleasm.smk"
+    # TSEBRA merging (always included, mode-aware per sample)
+    include: "rules/postprocessing/run_tsebra.smk"
 
-# HC gene extraction (for ETP and IsoSeq mode samples)
-if HAS_ETP:
-    include: "rules/postprocessing/extract_hc_training_genes.smk"
+    # best_by_compleasm: BUSCO-driven gene rescue step (enabled by default).
+    # Always included so the DAG can flow braker.tsebra.raw.gtf -> braker.tsebra.gtf;
+    # when run_best_by_compleasm = 0 the rule just copies the file through.
+    include: "rules/postprocessing/best_by_compleasm.smk"
 
-# Rescue multi-exon genes where both AUGUSTUS and GeneMark agree on the CDS
-# intron chain but TSEBRA dropped them (all introns must be hint-supported).
-include: "rules/postprocessing/both_agree_rescue.smk"
+    # HC gene extraction (for ETP and IsoSeq mode samples)
+    if HAS_ETP:
+        include: "rules/postprocessing/extract_hc_training_genes.smk"
 
-include: "rules/postprocessing/filter_stop_codons.smk"
-include: "rules/postprocessing/normalize_cds.smk"
-include: "rules/postprocessing/postprocess_augustus.smk"
+    # Rescue multi-exon genes where both AUGUSTUS and GeneMark agree on the CDS
+    # intron chain but TSEBRA dropped them (all introns must be hint-supported).
+    include: "rules/postprocessing/both_agree_rescue.smk"
 
-# Include UTR decoration rules (for any mode with transcript evidence)
-HAS_TRANSCRIPTS = GLOBAL_DATA_TYPES['has_bam'] or GLOBAL_DATA_TYPES['has_fastq'] or GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_varus'] or GLOBAL_DATA_TYPES['has_isoseq']
-if HAS_TRANSCRIPTS:
-    include: "rules/postprocessing/add_utr.smk"
+    include: "rules/postprocessing/filter_stop_codons.smk"
+    include: "rules/postprocessing/normalize_cds.smk"
+    include: "rules/postprocessing/postprocess_augustus.smk"
 
-# Include GFF3 conversion
-include: "rules/postprocessing/convert_to_gff3.smk"
-# GFF3 for ENA submission (only samples with ena_locus_tag_prefix)
-include: "rules/postprocessing/export_ena_gff3.smk"
-
-# Include QC rules
-include: "rules/quality_control/run_compleasm.smk"
-include: "rules/quality_control/gene_support.smk"
-include: "rules/quality_control/eval_test_set_accuracy.smk"
-
-# BUSCO is the slow QC step (full pipeline including HMMER searches against the
-# lineage dataset). Skip it via skip_busco = 1 in config.ini for fast iteration.
-if not config.get('skip_busco', False):
-    include: "rules/quality_control/run_busco.smk"
-
-# Include OMArk rules (optional, requires LUCA.h5 database)
-RUN_OMARK = config_parser.getboolean('PARAMS', 'run_omark', fallback=False)
-if RUN_OMARK:
-    include: "rules/quality_control/run_omark.smk"
-
-# Include evaluation rules (optional, requires reference annotation)
-if GLOBAL_DATA_TYPES['has_reference_gtf']:
-    include: "rules/quality_control/run_gffcompare.smk"
-
-# Include preprocessing rules
-include: "rules/preprocessing/prepare_genome.smk"
-
-# Include protein merge rule (for multiple protein files)
-if GLOBAL_DATA_TYPES['has_proteins']:
-    include: "rules/preprocessing/merge_proteins.smk"
-
-# Include masking rules (conditional)
-if GLOBAL_DATA_TYPES['needs_masking']:
-    if config['masking_tool'] == 'red':
-        include: "rules/preprocessing/run_red_masking.smk"
-    else:
-        include: "rules/preprocessing/run_masking.smk"
-
-# Include ncRNA rules (optional). When run_ncrna=1 the pipeline annotates:
-#   - rRNA via pybarrnap (always part of run_ncrna)
-#   - tRNA via tRNAscan-SE
-#   - snoRNA, snRNA, miRNA, ribozymes etc. via Infernal/cmscan against Rfam
-#   - lncRNA via FEELnc (only when transcript evidence is available)
-# All ncRNA predictions are merged into braker_with_ncRNA.gff3.
-RUN_NCRNA = config.get('run_ncrna', False)
-
-if RUN_NCRNA:
-    include: "rules/ncrna/run_barrnap.smk"
-    include: "rules/ncrna/run_trnascan.smk"
-    include: "rules/ncrna/run_infernal.smk"
+    # Include UTR decoration rules (for any mode with transcript evidence)
+    HAS_TRANSCRIPTS = GLOBAL_DATA_TYPES['has_bam'] or GLOBAL_DATA_TYPES['has_fastq'] or GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_varus'] or GLOBAL_DATA_TYPES['has_isoseq']
     if HAS_TRANSCRIPTS:
-        include: "rules/ncrna/run_feelnc.smk"
+        include: "rules/postprocessing/add_utr.smk"
 
-# Include FANTASIA-Lite functional annotation rules (optional, GPU or CPU).
-# This is the most fragile component of BRAKER4. [fantasia] device = gpu
-# (default) needs an NVIDIA GPU (validated on A100); device = cpu runs without
-# one. See README "run_fantasia" section.
-if config.get('run_fantasia', False):
-    print("  ✓ FANTASIA-Lite functional annotation (GPU or CPU)")
-    include: "rules/postprocessing/run_fantasia.smk"
+    # Include GFF3 conversion
+    include: "rules/postprocessing/convert_to_gff3.smk"
+    # GFF3 for ENA submission (only samples with ena_locus_tag_prefix)
+    include: "rules/postprocessing/export_ena_gff3.smk"
 
-# Include results collection rule
-include: "rules/postprocessing/collect_results.smk"
+    # Include QC rules
+    include: "rules/quality_control/run_compleasm.smk"
+    include: "rules/quality_control/gene_support.smk"
+    include: "rules/quality_control/eval_test_set_accuracy.smk"
+
+    # BUSCO is the slow QC step (full pipeline including HMMER searches against the
+    # lineage dataset). Skip it via skip_busco = 1 in config.ini for fast iteration.
+    if not config.get('skip_busco', False):
+        include: "rules/quality_control/run_busco.smk"
+
+    # Include OMArk rules (optional, requires LUCA.h5 database)
+    RUN_OMARK = config_parser.getboolean('PARAMS', 'run_omark', fallback=False)
+    if RUN_OMARK:
+        include: "rules/quality_control/run_omark.smk"
+
+    # Include evaluation rules (optional, requires reference annotation)
+    if GLOBAL_DATA_TYPES['has_reference_gtf']:
+        include: "rules/quality_control/run_gffcompare.smk"
+
+    # Include preprocessing rules
+    include: "rules/preprocessing/prepare_genome.smk"
+
+    # Include protein merge rule (for multiple protein files)
+    if GLOBAL_DATA_TYPES['has_proteins']:
+        include: "rules/preprocessing/merge_proteins.smk"
+
+    # Include masking rules (conditional)
+    if GLOBAL_DATA_TYPES['needs_masking']:
+        if config['masking_tool'] == 'red':
+            include: "rules/preprocessing/run_red_masking.smk"
+        else:
+            include: "rules/preprocessing/run_masking.smk"
+
+    # Include ncRNA rules (optional). When run_ncrna=1 the pipeline annotates:
+    #   - rRNA via pybarrnap (always part of run_ncrna)
+    #   - tRNA via tRNAscan-SE
+    #   - snoRNA, snRNA, miRNA, ribozymes etc. via Infernal/cmscan against Rfam
+    #   - lncRNA via FEELnc (only when transcript evidence is available)
+    # All ncRNA predictions are merged into braker_with_ncRNA.gff3.
+    RUN_NCRNA = config.get('run_ncrna', False)
+
+    if RUN_NCRNA:
+        include: "rules/ncrna/run_barrnap.smk"
+        include: "rules/ncrna/run_trnascan.smk"
+        include: "rules/ncrna/run_infernal.smk"
+        if HAS_TRANSCRIPTS:
+            include: "rules/ncrna/run_feelnc.smk"
+
+    # Include FANTASIA-Lite functional annotation rules (optional, GPU or CPU).
+    # This is the most fragile component of BRAKER4. [fantasia] device = gpu
+    # (default) needs an NVIDIA GPU (validated on A100); device = cpu runs without
+    # one. See README "run_fantasia" section.
+    if config.get('run_fantasia', False):
+        print("  ✓ FANTASIA-Lite functional annotation (GPU or CPU)")
+        include: "rules/postprocessing/run_fantasia.smk"
+
+    # Include results collection rule
+    include: "rules/postprocessing/collect_results.smk"
 
 # ============================================================================
 # Target Rule
@@ -922,7 +961,11 @@ def get_final_outputs():
     """
     outputs = []
     for sample in SAMPLES:
-        outputs.append(f"output/{sample}/results/.done")
+        if ADDON:
+            # add-on mode: results/.done of the finished run is an input
+            outputs.append(f"output/{sample}/results/.addon_done")
+        else:
+            outputs.append(f"output/{sample}/results/.done")
     return outputs
 
 rule all:

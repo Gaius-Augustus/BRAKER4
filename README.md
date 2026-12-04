@@ -569,6 +569,7 @@ run_best_by_compleasm = 1           # rescue dropped BUSCO genes after TSEBRA me
 masking_tool = repeatmasker          # repeat masking engine: "repeatmasker" (default) or "red" (much faster)
 use_minisplice = 0                  # set to 1 to score splice sites with minisplice before minimap2 (IsoSeq only)
 no_cleanup = 0                      # set to 1 to keep all intermediate files (debugging only)
+addon = 0                           # set to 1 to add ncRNA, FANTASIA, ENA export and report to finished runs; nothing else runs (see "addon")
 auto_mode_fallback = 1              # 0 to fail instead of continuing in a simpler mode when the evidence is too thin (ETP -> EP -> ES, ET -> ES)
 fallback_min_introns = 0            # 0: only a failed GeneMark run triggers the fallback; > 0 (braker.pl warns below 150): also check the intron hints before GeneMark
 
@@ -1152,6 +1153,40 @@ OMArk reads the NCBI taxonomy through ete3. Without further setup, ete3 download
 ### no_cleanup
 
 Set to `1` to keep all intermediate files after the pipeline finishes. By default (`0`) the `collect_results` rule copies the important outputs into `output/{sample_name}/results/` and deletes everything else. Keep this at `0` for production runs. Only enable it when debugging a rule failure and you need to inspect intermediate state.
+
+### addon
+
+Set to `1` for an add-on run on samples that are already finished. The gene set in `output/{sample_name}/results/` stays as it is, and only these steps run:
+
+-   ncRNA annotation, with `run_ncrna = 1`
+-   FANTASIA-Lite, with `enable = 1` in `[fantasia]`
+-   the GFF3 export for ENA, for samples with `ena_locus_tag_prefix` in `samples.csv`
+-   the report, with the plots in `results/quality_control/`
+
+Use it for runs that were made without these steps, or made before a fix in one of them. A plain Snakemake call in the directory of a finished run does not do this. The intermediate files are gone, so Snakemake either finds nothing to do or starts the sample again from the alignments, GeneMark and AUGUSTUS included.
+
+In add-on mode the Snakefile does not load the rule files of alignment, repeat masking, GeneMark, AUGUSTUS training and prediction, TSEBRA, UTR decoration and QC. These steps cannot start, whatever has changed since the run was made (rules, container images, parameters). If a file that an add-on step needs is missing, the run stops with an error.
+
+Call Snakemake in the directory of the finished run, with the `config.ini` and `samples.csv` of that run. Add the `ena_*` columns to `samples.csv` if you want the ENA export. All samples in `samples.csv` must be finished (`results/.done`); take the others out for this call.
+
+```
+BRAKER4_ADDON=1 BRAKER4_RUN_NCRNA=1 BRAKER4_RUN_FANTASIA=1 \
+    snakemake --snakefile /path/to/BRAKER4/Snakefile --cores 48 --use-singularity -n
+```
+
+Look at the job list of the dry run before the real call. It contains `addon_restore_gene_set`, `addon_collect`, the rules of the steps you switched on, and the rules that prepare the genome.
+
+Taken from `results/` without change: `braker.gtf.gz`, `braker.gff3.gz`, `braker.aa.gz`, `braker.codingseq.gz`, `gene_support.tsv`, the QC summaries, the training summary, and `genome.fa.gz` if BRAKER4 masked the genome itself. The genome named in `samples.csv` must still be at its path, because its headers are cleaned again for the ENA export and, with `genome_masked`, for the ncRNA tools.
+
+New files replace older versions of the same files in `results/`. Nothing else is removed there. `software_versions.tsv` keeps the versions of the gene prediction, gets the versions of the programs that ran again, and a line `BRAKER4 add-on run` with the version of the add-on call.
+
+lncRNAs need the StringTie assembly of the finished run, which the cleanup removes. FEELnc therefore runs only in a run directory that was made with `no_cleanup = 1`. In a cleaned directory, `results/ncrna/lncRNAs.gff3` of the finished run is merged again if it exists. Without it the sample gets no lncRNAs, and BRAKER4 prints a note at the start.
+
+The methods text of the report is counted from intermediate files. In a cleaned directory the text about the gene prediction is copied from the existing `braker_report.html`, and so is the text of every later step that did not run again. The last sentence of the methods text names the add-on run and its version. The report of the finished run is kept as `results/quality_control/braker_report.before_addon.html`.
+
+A run directory made with `no_cleanup = 1` keeps all its files after the add-on run. In a cleaned directory the files of the add-on run outside `results/` are removed again, unless `no_cleanup = 1` is set.
+
+The target of the mode is `output/{sample_name}/results/.addon_done`. A second call does nothing for samples that have it. Delete the file to run the add-on steps of a sample again. Keep `addon = 1` for every later call in such a directory. Without it Snakemake either finds nothing to do or starts the sample again. The value can also be set with the environment variable `BRAKER4_ADDON`.
 
 ### auto_mode_fallback
 

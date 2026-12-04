@@ -205,7 +205,8 @@ def test_sort_ram():
 
 def test_snakefile_includes_one_aligner():
     text = open(SNAKEFILE).read()
-    block = text[text.index("if config['rnaseq_aligner'] == 'rustar':\n        include:"):]
+    # the includes sit in the else branch of the add-on switch (if ADDON: ... else:)
+    block = text[text.index("if config['rnaseq_aligner'] == 'rustar':\n            include:"):]
     block = block[:block.index("\n\n")]
     assert 'include: "rules/preprocessing/rustar_align.smk"' in block
     assert 'include: "rules/preprocessing/hisat2_align.smk"' in block

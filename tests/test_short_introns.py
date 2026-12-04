@@ -73,7 +73,8 @@ def test_env_override():
 def _hisat2_check(n, aligner, **types):
     text = open(SNAKEFILE).read()
     start = text.index("if config['min_intron_len'] is not None and config['min_intron_len'] < 20:")
-    end = text.index("# Print what will be included", start)
+    # the check ends where the add-on switch of the rule includes begins
+    end = text.index("# Add-on mode ([PARAMS] addon = 1", start)
     g = {"has_sra": False, "has_fastq": False, "has_varus": False}
     g.update(types)
     ns = {"config": {"min_intron_len": n, "rnaseq_aligner": aligner}, "GLOBAL_DATA_TYPES": g}
