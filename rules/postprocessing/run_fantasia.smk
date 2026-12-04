@@ -1,25 +1,34 @@
 """
 Optional functional annotation of BRAKER4 predicted proteins with FANTASIA-Lite
-(V1).
+(V1.2).
 
 FANTASIA-Lite assigns GO terms to each predicted protein using ProtT5
 (prot_t5_xl_uniref50) protein language model embeddings and an external lookup
 bundle (lookup_table.npz, annotations.json, accessions.json) that is
 bind-mounted at runtime from fantasia.lookup_dir -- it is NOT baked into the
-container.  Download the bundle from Zenodo record 17720428 and set lookup_dir
-in [fantasia] before enabling this step.
+container.  Download the bundle from Zenodo (concept DOI
+10.5281/zenodo.19742925) and set lookup_dir in [fantasia] before enabling
+this step.
+
+Container: the Apptainer image that FANTASIA-Lite publishes on GHCR
+(FANTASIA_IMAGE in the Snakefile; CUDA 12.8, PyTorch 2.7.1, code under
+/opt/fantasia/src, venv /opt/fantasia/venv). The image pins the ProtT5
+revision it loads; the rule reads that revision from the image and requires
+the matching snapshot in hf_cache_dir, since the run is offline. The
+container's own generate_embeddings.py is used unchanged (BRAKER4 bind-mounted
+a patched copy until 0.8.3, which kept an April 2026 version of the embedder
+in front of every newer image).
 
 This step is OFF BY DEFAULT and is the most fragile component of BRAKER4.
-[fantasia] device = gpu (default) runs ProtT5 with --nv on an NVIDIA GPU,
-validated on an A100 here. device = cpu runs fantasia_pipeline.py with
---device cpu, without --nv and without a GPU request, as BOUDICCA's
-[FANTASIA] device = cpu: much slower, but no GPU queue. See README.md
-(run_fantasia section) for the warnings.
+[fantasia] device = gpu (default) runs ProtT5 with --nv on an NVIDIA GPU.
+device = cpu runs fantasia_pipeline.py with --device cpu, without --nv and
+without a GPU request, as BOUDICCA's [FANTASIA] device = cpu: much slower,
+but no GPU queue. See README.md (run_fantasia section) for the warnings.
 
-The container, the singularity invocation, and the FANTASIA-Lite CLI flags
-mirror the validated invocation from the EukAssembly-Bin (BOUDICCA) workflow,
-which has gone through extensive debugging on Hoff lab GPUs. Do not change
-those flags casually.
+The singularity invocation follows FANTASIA-Lite's own HPC launcher
+(scripts/fantasia-hpc): --cleanenv, HF_HOME/HF_HUB_CACHE on the read-only
+model cache, HF_HUB_OFFLINE/TRANSFORMERS_OFFLINE, explicit run.log,
+run_metadata.yaml and model_provenance.yaml paths.
 
 Three rules:
     - fantasia_gpu_check: GPU probe at the start of the run (no inputs, so
@@ -96,6 +105,12 @@ rule fantasia_annotate:
     and VRAM checks. device = cpu: --device cpu on {threads} cores, no GPU
     checks, no gres, and no fantasia_gpu_check.
 
+    Before ProtT5 starts, the rule reads the pinned ProtT5 revision from
+    the image and stops if the image is older than FANTASIA-Lite 1.1 or
+    hf_cache_dir lacks that snapshot. run.log, run_metadata.yaml and
+    model_provenance.yaml (model repository, revision, package versions)
+    are written to output/<sample>/fantasia/.
+
     Scratch: the per-chunk FASTA, embedding, result, config and failure
     dirs are in a private directory on the node-local disk
     (scripts/tmp_dir.sh, [paths] tmp_dir), bound into the container;
@@ -114,6 +129,7 @@ rule fantasia_annotate:
         "benchmarks/{sample}/fantasia/fantasia_annotate.txt"
     params:
         sif=FANTASIA_SIF,
+        image=FANTASIA_IMAGE,
         hf_cache=FANTASIA_HF_CACHE,
         lookup_dir=FANTASIA_LOOKUP_DIR,
         add_params=FANTASIA_ADD_PARAMS,
@@ -154,42 +170,36 @@ rule fantasia_annotate:
         scratch_dir outDir "fantasia_{wildcards.sample}" "{params.tmp_root}" 10 "$OUTDIR/tmp" 2>> {log}
         trap 'rm -rf -- "$SCRATCH"' EXIT
 
-        # SIGBUS root cause: safetensors mmap's the model file; CUDA async H2D
-        # copies from mmap-backed pages fail with SIGBUS when the kernel refuses
-        # to pin them inside the Singularity cgroup (reproducible on PyTorch 2.11,
-        # safetensors 0.7.0, regardless of whether the file is on NFS or /dev/shm).
-        #
-        # Fix (mirrors the working BOUDICCA / Nextflow_Tiberius_FANTASIA approach):
-        # load from the snapshot that contains pytorch_model.bin.  torch.load()
-        # uses buffered Python file I/O → data lands in anonymous heap RAM → no
-        # mmap → CUDA DMA works without issue.  We bypass HF Hub cache-lookup
-        # entirely by pointing our patched generate_embeddings.py at the snapshot
-        # directory via BRAKER4_HF_MODEL_PATH (see scripts/generate_embeddings.py).
-        # This also sidesteps the SINGULARITYENV_* propagation problems seen with
-        # HF_HOME on this cluster.
-
-        HF_SRC="{params.hf_cache}/hub/models--Rostlab--prot_t5_xl_uniref50"
-
-        # Prefer the snapshot that carries pytorch_model.bin (torch.load, no mmap).
-        # Fall back to refs/main only when no pytorch snapshot exists (safetensors-
-        # only caches may trigger SIGBUS on some cluster/Singularity configs).
-        SNAPSHOT_DIR=$(find "$HF_SRC/snapshots" -maxdepth 2 \
-            -name "pytorch_model.bin" 2>/dev/null \
-            | head -1 | xargs -r dirname)
-
-        if [ -n "$SNAPSHOT_DIR" ]; then
-            echo "[$(date)] Using pytorch format: $SNAPSHOT_DIR" >> {log}
-        else
-            PYTORCH_REV=$(cat "$HF_SRC/refs/main" 2>/dev/null | tr -d '[:space:]')
-            if [ -z "$PYTORCH_REV" ]; then
-                echo "[$(date)] FATAL: no pytorch_model.bin and no refs/main in $HF_SRC" >> {log}
-                exit 1
-            fi
-            SNAPSHOT_DIR="$HF_SRC/snapshots/$PYTORCH_REV"
-            echo "[$(date)] WARNING: no pytorch_model.bin found; falling back to safetensors in $(basename "$SNAPSHOT_DIR")" >> {log}
+        # The image must be FANTASIA-Lite >= 1.1 (code in /opt/fantasia/src). It
+        # pins the ProtT5 revision it loads; read it from the image so this
+        # check stays right for later images.
+        PROT_T5_REV=$(singularity exec --cleanenv "{params.sif}" \
+            /opt/fantasia/venv/bin/python -c \
+            "from generate_embeddings import MODEL_REGISTRY as R; print(R['prot_t5']['revision'])" \
+            2>> {log} | tail -n 1 | tr -d '[:space:]') || PROT_T5_REV=""
+        if ! printf '%s' "$PROT_T5_REV" | grep -qE '^[0-9a-f]{{40}}$'; then
+            echo "[ERROR] {params.sif} is not a FANTASIA-Lite >= 1.1 image (no /opt/fantasia/src/generate_embeddings.py with a pinned ProtT5 revision)." | tee -a {log} >&2
+            echo "[ERROR] Pull the current image: singularity pull fantasia_lite.sif {params.image}" | tee -a {log} >&2
+            exit 1
         fi
-        echo "[$(date)] BRAKER4_HF_MODEL_PATH=$SNAPSHOT_DIR" >> {log}
-        ls "$SNAPSHOT_DIR" >> {log} 2>&1
+        echo "[$(date)] Image pins Rostlab/prot_t5_xl_uniref50 revision $PROT_T5_REV" >> {log}
+
+        # hf_cache_dir is HF_HOME (models in hub/) or the hub directory itself
+        HF_HUB=""
+        for d in "{params.hf_cache}/hub" "{params.hf_cache}"; do
+            if [ -d "$d/models--Rostlab--prot_t5_xl_uniref50" ]; then
+                HF_HUB=$(readlink -f "$d")
+                break
+            fi
+        done
+        SNAPSHOT_DIR="$HF_HUB/models--Rostlab--prot_t5_xl_uniref50/snapshots/$PROT_T5_REV"
+        if [ -z "$HF_HUB" ] || [ ! -f "$SNAPSHOT_DIR/config.json" ] || \
+           {{ [ ! -e "$SNAPSHOT_DIR/pytorch_model.bin" ] && [ ! -e "$SNAPSHOT_DIR/model.safetensors" ]; }}; then
+            echo "[ERROR] hf_cache_dir {params.hf_cache} has no snapshot $PROT_T5_REV of Rostlab/prot_t5_xl_uniref50 (config.json and weights); the run is offline." | tee -a {log} >&2
+            echo "[ERROR] Stage it with: BRAKER4_DOWNLOAD_FANTASIA=1 bash test_data/download_test_data.sh (see README, run_fantasia)." | tee -a {log} >&2
+            exit 1
+        fi
+        echo "[$(date)] ProtT5 snapshot: $SNAPSHOT_DIR ($(ls "$SNAPSHOT_DIR" | tr '\n' ' '))" >> {log}
 
         echo "[$(date)] Running FANTASIA-Lite on $PROTEINS" >> {log}
         nProteins=$(grep -c '^>' "$PROTEINS" || echo 0)
@@ -232,33 +242,41 @@ rule fantasia_annotate:
             echo "[$(date)] device = cpu: ProtT5 on {threads} CPU threads, no GPU" >> {log}
         fi
 
-        # Bind-mount patched generate_embeddings.py (scripts/generate_embeddings.py)
-        # over the container's copy.  The patch reads BRAKER4_HF_MODEL_PATH and
-        # passes it directly to AutoTokenizer/AutoModel.from_pretrained(), bypassing
-        # all HF Hub cache-lookup machinery.  The env command inside the container
-        # guarantees the variable is set for the Python process regardless of how the
-        # cluster admin has configured SINGULARITYENV_* propagation.
-        # Also bind-mount the entire hf_cache directory so the symlinks in the
-        # snapshot (which resolve to ../../blobs/…) are accessible inside the container.
-        PATCHED_EMBED="{script_dir}/generate_embeddings.py"
-        singularity exec {params.nv_flag} \
+        # As FANTASIA-Lite's scripts/fantasia-hpc: --cleanenv (no host PYTHONPATH
+        # or *_HOME variables in the container), the model cache read-only with
+        # HF_HOME/HF_HUB_CACHE on it, offline. The whole hub directory is bound
+        # so the snapshot symlinks (../../blobs/...) resolve. The env command
+        # sets the variables for the Python process independent of how the
+        # site handles SINGULARITYENV_*; CUDA_VISIBLE_DEVICES is passed on
+        # explicitly because --cleanenv drops it.
+        CVD_ENV=""
+        if [ -n "${{CUDA_VISIBLE_DEVICES:-}}" ]; then
+            CVD_ENV="CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
+        fi
+        singularity exec --cleanenv {params.nv_flag} \
             -B "$PWD":"$PWD" \
             -B "$outDir":"$outDir" \
-            -B "{params.hf_cache}":"{params.hf_cache}":ro \
-            -B "{params.lookup_dir}":"{params.lookup_dir}" \
-            -B "$PATCHED_EMBED":/opt/fantasia-lite/src/generate_embeddings.py:ro \
+            -B "$HF_HUB":"$HF_HUB":ro \
+            -B "{params.lookup_dir}":"{params.lookup_dir}":ro \
             "{params.sif}" \
-            env \
-                BRAKER4_HF_MODEL_PATH="$SNAPSHOT_DIR" \
-                TRANSFORMERS_OFFLINE=1 \
+            env $CVD_ENV \
+                HF_HOME="$HF_HUB" \
+                HF_HUB_CACHE="$HF_HUB" \
                 HF_HUB_OFFLINE=1 \
+                TRANSFORMERS_OFFLINE=1 \
+                FANTASIA_OFFLINE=1 \
+                HF_HUB_DISABLE_TELEMETRY=1 \
+                TMPDIR="$outDir" \
                 OMP_NUM_THREADS={threads} \
                 MKL_NUM_THREADS={threads} \
-            python3 /opt/fantasia-lite/src/fantasia_pipeline.py \
+            /opt/fantasia/venv/bin/python /opt/fantasia/src/fantasia_pipeline.py \
                 --serial-models \
                 --embed-models prot_t5 \
                 --device {params.torch_device} \
-                --venv-dir /opt/venv \
+                --venv-dir /opt/fantasia/venv \
+                --run-log "$OUTDIR/run.log" \
+                --run-metadata-yaml "$OUTDIR/run_metadata.yaml" \
+                --model-provenance-yaml "$OUTDIR/model_provenance.yaml" \
                 --lookup-npz "{params.lookup_dir}/lookup_table.npz" \
                 --annotations-json "{params.lookup_dir}/annotations.json" \
                 --accessions-json "{params.lookup_dir}/accessions.json" \
