@@ -350,6 +350,19 @@ BIBEOF
 }
 BIBEOF
             ;;
+        barrnap)
+            # no rule cites this key any more (BRAKER4 uses pybarrnap); add-on mode
+            # needs it for the rRNA genes of runs up to 0.5.0-beta
+            echo "Seemann, T. (2018). barrnap: BAsic Rapid Ribosomal RNA Predictor. https://github.com/tseemann/barrnap" >> "$txt_file"
+            cat >> "$bib_file" << 'BIBEOF'
+@software{barrnap,
+  author  = {Seemann, Torsten},
+  title   = {barrnap: {BAsic} Rapid Ribosomal {RNA} Predictor},
+  year    = {2018},
+  url     = {https://github.com/tseemann/barrnap}
+}
+BIBEOF
+            ;;
         pybarrnap)
             echo "Shimoyama, Y. (2024). pybarrnap: Python implementation of barrnap. https://github.com/moshi4/pybarrnap" >> "$txt_file"
             cat >> "$bib_file" << 'BIBEOF'

@@ -77,7 +77,7 @@ rule run_barrnap:
 
         # Record software version (LC_ALL=C avoids locale warnings in biocontainer)
         VERSIONS_FILE=output/{wildcards.sample}/software_versions.tsv
-        PYBARRNAP_VER=$(LC_ALL=C pybarrnap --version 2>&1 | sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*[^ ]*\).*/\1/p' | head -1 || true)
+        PYBARRNAP_VER=$(LC_ALL=C pybarrnap --version 2>&1 | grep -o '[0-9][0-9]*\.[0-9][0-9.]*[^ ]*' | head -1 || true)
         ( flock 9; printf "pybarrnap\t%s\n" "$PYBARRNAP_VER" >> "$VERSIONS_FILE" ) 9>"$VERSIONS_FILE.lock"
 
         # Report
