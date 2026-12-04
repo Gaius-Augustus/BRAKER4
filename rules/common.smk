@@ -314,6 +314,11 @@ def _mode_and_decision_files(sample, from_disk):
     """
     if not mode_fallback_active(sample):
         return get_braker_mode(sample), []
+    # Add-on mode (addon = 1) has no checkpoints: the mode of the finished
+    # run is read from the decision files it left, and only those are inputs.
+    addon = bool(config.get("addon", False))
+    if addon:
+        from_disk = True
     files = []
     # Once the decisions of a sample were complete in this process, its
     # jobs are planned. From then on an open decision (a check that runs
@@ -365,6 +370,8 @@ def _mode_and_decision_files(sample, from_disk):
     mode = _walk_mode_chain(sample, enough)
     if not from_disk:
         _MODE_CHAIN_SETTLED.add(sample)
+    if addon:
+        files = [path for path in files if os.path.exists(path)]
     return mode, files
 
 

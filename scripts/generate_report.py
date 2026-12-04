@@ -292,12 +292,87 @@ def read_mode_fallback(workdir, planned_mode, mode):
     return note
 
 
-def generate_methods_text(workdir, mode, mode_note="", min_intron_len=""):
+# Sentences that open the parts of the methods text after the gene prediction
+# steps, in the order generate_methods_text() writes them. In add-on mode
+# (rules/postprocessing/addon.smk) the report of the finished run is cut at
+# these places, see split_previous_methods().
+_METHODS_PART_OPENERS = (
+    ("ncrna", r"(?:<strong>[\d,]+</strong> ribosomal RNA genes were predicted"
+              r"|No ribosomal RNA genes were detected"
+              r"|<strong>[\d,]+</strong> transfer RNA genes were predicted"
+              r"|<strong>[\d,]+</strong> non-coding RNA features"
+              r"|<strong>[\d,]+</strong> long non-coding RNAs were identified"
+              r"|All ncRNA predictions were merged)"),
+    ("gff3", r"The final annotation was converted to GFF3"),
+    ("fantasia", r"Predicted proteins were functionally annotated with FANTASIA"),
+    ("qc", r"Quality was assessed using"),
+    ("final_accuracy", r"As a consistency check, the final gene set was scored"),
+    ("addon", r"In a later add-on run of BRAKER4"),
+)
+
+
+def split_previous_methods(html):
+    """Methods text of an existing report, cut into its parts.
+
+    Returns a dict: "core" is the text of the gene prediction steps (up to
+    the final gene set and its UTRs), the other keys are those of
+    _METHODS_PART_OPENERS and hold the text of that part, as HTML. A part
+    the report does not have is missing; an empty dict means the report has
+    no methods section. Used by the add-on mode for a finished run whose
+    intermediate files are gone: what cannot be counted again is taken from
+    the report that was written while the files existed.
+    """
+    m = re.search(r"<h2>Methods</h2>\s*<p>(.*?)</p>", html, re.S)
+    if not m:
+        return {}
+    text = m.group(1).strip()
+    cuts = []
+    for key, pattern in _METHODS_PART_OPENERS:
+        for hit in re.finditer(pattern, text):
+            cuts.append((hit.start(), key))
+    cuts.sort()
+    parts = {}
+    core_end = cuts[0][0] if cuts else len(text)
+    if text[:core_end].strip():
+        parts["core"] = text[:core_end].strip()
+    for i, (start, key) in enumerate(cuts):
+        end = cuts[i + 1][0] if i + 1 < len(cuts) else len(text)
+        piece = text[start:end].strip()
+        parts[key] = (parts[key] + " " + piece) if key in parts else piece
+    return parts
+
+
+def previous_run_warnings(html):
+    """Warnings about tolerated failures in an existing report (plain text)."""
+    import html as html_module
+    m = re.search(r'<div class="warning"><strong>Warning: some steps failed.*?<ul>(.*?)</ul>',
+                  html, re.S)
+    if not m:
+        return []
+    return [html_module.unescape(item) for item in re.findall(r"<li>(.*?)</li>", m.group(1), re.S)]
+
+
+def addon_methods_note(version, steps):
+    """Sentence that says what an add-on run added to a finished run."""
+    what = f"{steps} and this report were" if steps else "this report was"
+    return (f"In a later add-on run of BRAKER4{' ' + version if version else ''}, "
+            f"{what} made for the finished gene set; the gene prediction steps "
+            "were not repeated.")
+
+
+def generate_methods_text(workdir, mode, mode_note="", min_intron_len="",
+                          previous=None, addon_note=""):
     """Generate a single cohesive methods paragraph from pipeline outputs.
 
     Instead of collecting per-rule text chunks, this function inspects
     which output files exist and composes one methods section that reads
     like a paper's methods section with inline citations.
+    
+    previous: parts of the report of a finished run (split_previous_methods),
+    given in add-on mode when the intermediate files of the gene prediction
+    are gone. The text of the gene prediction steps is then taken from it,
+    and so is every later part this run has no files for. addon_note is
+    appended as the last sentence.
     """
     d = workdir
     parts = []
@@ -770,7 +845,18 @@ def generate_methods_text(workdir, mode, mode_note="", min_intron_len=""):
                 f"({n_utr_genes:,} UTR features total)."
             )
 
+    # Add-on mode on a finished run without intermediate files: the steps
+    # above cannot be described from the run directory any more.
+    if previous and previous.get("core"):
+        parts = [previous["core"]]
+
+    def _carry_over(key, n_before):
+        """Take a part from the previous report if nothing was written for it."""
+        if previous and len(parts) == n_before and previous.get(key):
+            parts.append(previous[key])
+
     # --- rRNA ---
+    n_parts = len(parts)
     rrna_gff = os.path.join(d, "barrnap", "rRNA.gff3")
     if os.path.exists(rrna_gff):
         n_rrna = sum(1 for l in open(rrna_gff) if not l.startswith("#") and l.strip())
@@ -829,15 +915,20 @@ def generate_methods_text(workdir, mode, mode_note="", min_intron_len=""):
             "All ncRNA predictions were merged into the final GFF3 annotation."
         )
         parts.extend(ncrna_parts)
+    _carry_over("ncrna", n_parts)
 
     # --- GFF3 ---
+    n_parts = len(parts)
     if os.path.exists(os.path.join(d, "braker.gff3")):
         parts.append(
             "The final annotation was converted to GFF3 format using AGAT "
             "(Dainat, 2024)."
         )
 
+    _carry_over("gff3", n_parts)
+
     # --- FANTASIA ---
+    n_parts = len(parts)
     fantasia_summary = os.path.join(d, "fantasia", "fantasia_summary.txt")
     if os.path.exists(fantasia_summary):
         n_proteins_hc = None
@@ -875,7 +966,10 @@ def generate_methods_text(workdir, mode, mode_note="", min_intron_len=""):
                 "parent gene feature."
             )
 
+    _carry_over("fantasia", n_parts)
+
     # --- QC ---
+    n_parts = len(parts)
     qc_parts = []
     if os.path.isdir(os.path.join(d, "busco")):
         qc_parts.append("BUSCO (Tegenfeldt et al., 2025)")
@@ -890,7 +984,10 @@ def generate_methods_text(workdir, mode, mode_note="", min_intron_len=""):
             "Quality was assessed using " + ", ".join(qc_parts) + "."
         )
 
+    _carry_over("qc", n_parts)
+
     # Final gene set on the held-out AUGUSTUS test set (#54)
+    n_parts = len(parts)
     final_acc = os.path.join(d, "accuracy_final_gene_set.txt")
     if os.path.exists(final_acc):
         text = read_file(final_acc)
@@ -905,6 +1002,10 @@ def generate_methods_text(workdir, mode, mode_note="", min_intron_len=""):
                 "that TSEBRA can carry into the final set, so this is not an "
                 "independent accuracy estimate."
             )
+    _carry_over("final_accuracy", n_parts)
+
+    if addon_note:
+        parts.append(addon_note)
 
     return " ".join(parts)
 
@@ -1696,6 +1797,18 @@ def main():
                              "automatic mode fallback changed the mode")
     parser.add_argument("--min-intron-len", default="",
                         help="[PARAMS] min_intron_len of this run; empty if unset")
+    parser.add_argument("--previous-report", default="",
+                        help="add-on mode: braker_report.html of the finished run. "
+                             "When the intermediate files of the gene prediction "
+                             "are gone from the workdir (no augustus.hints.gtf), "
+                             "the methods text of these steps, tolerated failures "
+                             "and every later part without new files are taken "
+                             "from it. May be the file that is written.")
+    parser.add_argument("--addon-version", default=None,
+                        help="add-on mode: BRAKER4 version of the add-on run; adds "
+                             "a sentence to the methods text")
+    parser.add_argument("--addon-steps", default="",
+                        help="add-on mode: what the add-on run made, for that sentence")
     args = parser.parse_args()
 
     d = args.workdir
@@ -1719,7 +1832,22 @@ def main():
 
     # Generate methods text from pipeline outputs (single cohesive paragraph)
     mode_note = read_mode_fallback(d, args.planned_mode, args.mode)
-    methods_text = generate_methods_text(d, mode, mode_note, args.min_intron_len)
+
+    # Add-on mode: read the report of the finished run before it is replaced
+    previous = None
+    previous_warnings = []
+    if args.previous_report and not os.path.exists(os.path.join(d, "augustus.hints.gtf")):
+        previous_html = read_file(args.previous_report)
+        previous = split_previous_methods(previous_html)
+        previous_warnings = previous_run_warnings(previous_html)
+        if not previous.get("core"):
+            print("WARNING: no methods text in " + args.previous_report + ": the report "
+                  "does not describe the gene prediction steps", file=sys.stderr)
+    addon_note = ""
+    if args.addon_version is not None:
+        addon_note = addon_methods_note(args.addon_version, args.addon_steps)
+    methods_text = generate_methods_text(d, mode, mode_note, args.min_intron_len,
+                                         previous=previous, addon_note=addon_note)
 
     # Read citations accumulated by rules
     citations_text = read_file(os.path.join(d, "report_citations.txt"))
@@ -1807,6 +1935,8 @@ def main():
 
     # Generate HTML
     warnings = collect_run_warnings(d, out)
+    # tolerated failures the run directory no longer shows (add-on mode)
+    warnings = warnings + [w for w in previous_warnings if w not in warnings]
     for w in warnings:
         print("WARNING: " + w, file=sys.stderr)
 

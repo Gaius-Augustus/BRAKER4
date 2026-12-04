@@ -142,6 +142,13 @@ masking_tool = repeatmasker
 use_minisplice = 0
 ; Set to 1 to keep all intermediate files (useful for debugging, uses extra disk).
 no_cleanup = 0
+; Add-on run on finished samples: set to 1 to add ncRNA annotation
+; (run_ncrna), FANTASIA-Lite ([fantasia] enable), the GFF3 export for ENA
+; (ena_locus_tag_prefix in samples.csv) and a new report to the gene set in
+; output/<sample>/results/. No other step runs in this mode: the rules of
+; alignment, repeat masking, GeneMark, AUGUSTUS, TSEBRA and QC are not loaded.
+; See "addon" in the README.
+addon = 0
 ; Automatic mode fallback: a sample with too little evidence for its mode
 ; continues in the next simpler mode instead of failing (ETP -> EP -> ES,
 ; ET -> ES; the report says so). Set to 0 to fail instead.

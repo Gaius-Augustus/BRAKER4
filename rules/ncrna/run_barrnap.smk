@@ -98,7 +98,15 @@ def _get_merge_ncrna_inputs(wildcards):
     }
     # lncRNA only when transcript evidence is in use for this sample
     if effective_has_transcripts(sample):
-        inputs["lncrna"] = f"output/{sample}/ncrna/lncRNAs.gff3"
+        if config.get('addon', False):
+            # add-on mode: FEELnc needs the StringTie assembly of the finished
+            # run; without it the lncRNAs of that run are taken, if any
+            # (addon_lncrna_gff3 in rules/postprocessing/addon.smk)
+            lncrna = addon_lncrna_gff3(sample)
+            if lncrna:
+                inputs["lncrna"] = lncrna
+        else:
+            inputs["lncrna"] = f"output/{sample}/ncrna/lncRNAs.gff3"
     return with_mode_decisions(wildcards, inputs)
 
 
