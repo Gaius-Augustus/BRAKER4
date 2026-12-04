@@ -276,13 +276,13 @@ def test_internal_stop_is_pseudo(tmp_path):
 def test_ciliate_code(tmp_path):
     """Table 6: TAA is Gln, only TGA stops."""
     gen = Genome(3000, seed=5)
-    gen.put(1001, "ATG" + codons(gen.rng, 10) + "TAA" + codons(gen.rng, 10) + "TGA")
+    gen.put(1001, "ATG" + codons(gen.rng, 10) + "TAA" + codons(gen.rng, 20) + "TGA")
     gff = (
-        "X1\tAUGUSTUS\tgene\t1001\t1069\t.\t+\t.\tID=g1\n"
-        "X1\tAUGUSTUS\tmRNA\t1001\t1069\t.\t+\t.\tID=g1.t1;Parent=g1\n"
-        "X1\tAUGUSTUS\tCDS\t1001\t1069\t.\t+\t0\tParent=g1.t1\n"
+        "X1\tAUGUSTUS\tgene\t1001\t1099\t.\t+\t.\tID=g1\n"
+        "X1\tAUGUSTUS\tmRNA\t1001\t1099\t.\t+\t.\tID=g1.t1;Parent=g1\n"
+        "X1\tAUGUSTUS\tCDS\t1001\t1099\t.\t+\t0\tParent=g1.t1\n"
         "X1\tAUGUSTUS\tstart_codon\t1001\t1003\t.\t+\t0\tParent=g1.t1\n"
-        "X1\tAUGUSTUS\tstop_codon\t1067\t1069\t.\t+\t0\tParent=g1.t1\n"
+        "X1\tAUGUSTUS\tstop_codon\t1097\t1099\t.\t+\t0\tParent=g1.t1\n"
     )
     _, out, _ = run(tmp_path, gff, ">X1\n" + gen.text() + "\n", "--translation-table", "6")
     a = [x for x in rows(out) if x[1] == "CDS"][0][6]
@@ -377,18 +377,19 @@ def test_ncrna(tmp_path):
 # sequence names, prefix, errors
 # ---------------------------------------------------------------------------
 
+# one complete gene of 30 aa (above the 25 aa minimum of ENA)
 SIMPLE = (
-    "{sid}\tAUGUSTUS\tgene\t1001\t1072\t.\t+\t.\tID=g1\n"
-    "{sid}\tAUGUSTUS\tmRNA\t1001\t1072\t.\t+\t.\tID=g1.t1;Parent=g1\n"
-    "{sid}\tAUGUSTUS\tCDS\t1001\t1072\t.\t+\t0\tParent=g1.t1\n"
+    "{sid}\tAUGUSTUS\tgene\t1001\t1093\t.\t+\t.\tID=g1\n"
+    "{sid}\tAUGUSTUS\tmRNA\t1001\t1093\t.\t+\t.\tID=g1.t1;Parent=g1\n"
+    "{sid}\tAUGUSTUS\tCDS\t1001\t1093\t.\t+\t0\tParent=g1.t1\n"
     "{sid}\tAUGUSTUS\tstart_codon\t1001\t1003\t.\t+\t0\tParent=g1.t1\n"
-    "{sid}\tAUGUSTUS\tstop_codon\t1070\t1072\t.\t+\t0\tParent=g1.t1\n"
+    "{sid}\tAUGUSTUS\tstop_codon\t1091\t1093\t.\t+\t0\tParent=g1.t1\n"
 )
 
 
 def simple_genome(sid):
     gen = Genome(2000, seed=7)
-    gen.put(1001, "ATG" + codons(gen.rng, 22) + "TAA")
+    gen.put(1001, "ATG" + codons(gen.rng, 29) + "TAA")
     return f">{sid}\n" + gen.text() + "\n"
 
 
@@ -421,12 +422,76 @@ def test_unmapped_sequence_and_missing_sequence(tmp_path):
     assert res.returncode != 0 and "missing from the genome" in res.stderr
 
 
-def test_short_complete_cds_has_inference(tmp_path):
-    """Complete CDS under 25 aa need /inference (gff3tools CDS_LENGTH)."""
+def test_cds_has_inference(tmp_path):
     _, out, rep = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"))
     a = [x for x in rows(out) if x[1] == "CDS"][0][6]
     assert a["inference"].startswith("ab initio prediction:AUGUSTUS")
-    assert "complete_cds_lt_25aa\t1" in rep
+    assert "complete_cds_lt_25aa" not in rep
+
+
+SHORT = (
+    # g1: complete, 16 aa (51 nt with stop); g2: complete, 30 aa
+    "X1\tAUGUSTUS\tgene\t1001\t1051\t.\t+\t.\tID=g1\n"
+    "X1\tAUGUSTUS\tmRNA\t1001\t1051\t.\t+\t.\tID=g1.t1;Parent=g1\n"
+    "X1\tAUGUSTUS\tCDS\t1001\t1051\t.\t+\t0\tParent=g1.t1\n"
+    "X1\tAUGUSTUS\tstart_codon\t1001\t1003\t.\t+\t0\tParent=g1.t1\n"
+    "X1\tAUGUSTUS\tstop_codon\t1049\t1051\t.\t+\t0\tParent=g1.t1\n"
+    "X1\tAUGUSTUS\tgene\t1501\t1593\t.\t+\t.\tID=g2\n"
+    "X1\tAUGUSTUS\tmRNA\t1501\t1593\t.\t+\t.\tID=g2.t1;Parent=g2\n"
+    "X1\tAUGUSTUS\tCDS\t1501\t1593\t.\t+\t0\tParent=g2.t1\n"
+    "X1\tAUGUSTUS\tstart_codon\t1501\t1503\t.\t+\t0\tParent=g2.t1\n"
+    "X1\tAUGUSTUS\tstop_codon\t1591\t1593\t.\t+\t0\tParent=g2.t1\n"
+)
+
+
+def short_genome():
+    gen = Genome(2000, seed=8)
+    gen.put(1001, "ATG" + codons(gen.rng, 15) + "TAA")
+    gen.put(1501, "ATG" + codons(gen.rng, 29) + "TAA")
+    return ">X1\n" + gen.text() + "\n"
+
+
+def gene_support(tmp_path, g1_introns, g1_exons):
+    """gene_support.tsv as scripts/gene_support_summary.py writes it."""
+    p = tmp_path / "gene_support.tsv"
+    head = ("gene_id\ttranscript_id\tchrom\tstrand\tnum_introns\t"
+            "introns_sup_rnaseq\tpct_introns_sup_rnaseq\t"
+            "introns_sup_protein\tpct_introns_sup_protein\t"
+            "introns_sup_any\tpct_introns_sup_any\tnum_exons\t"
+            "exons_sup_rnaseq\tpct_exons_sup_rnaseq\t"
+            "exons_sup_protein\tpct_exons_sup_protein\t"
+            "exons_sup_any\tpct_exons_sup_any")
+    p.write_text("# Gene support summary\n" + head + "\n"
+                 f"g1\tg1.t1\tX1\t+\t0\t0\tNA\t0\tNA\t{g1_introns}\tNA\t1\t"
+                 f"NA\tNA\t{g1_exons}\t0.0\t{g1_exons}\t0.0\n"
+                 "g2\tg2.t1\tX1\t+\t0\t0\tNA\t0\tNA\t0\tNA\t1\tNA\tNA\t0\t0.0\t0\t0.0\n")
+    return str(p)
+
+
+def test_short_complete_cds_needs_hint_support(tmp_path):
+    """Complete CDS under 25 aa: kept with hint support (and /inference),
+    left out without it or without gene_support.tsv."""
+    for extra in ([], ["--gene-support", gene_support(tmp_path, 0, 0)]):
+        _, out, rep = run(tmp_path, SHORT, short_genome(), *extra)
+        assert_ena_shape(out)
+        assert [x[6]["ID"] for x in rows(out) if x[1] == "gene"] == ["g2"]
+        assert "dropped_short_cds_without_hint_support\t1" in rep
+        assert "g1.t1: complete CDS of 16 aa without hint support" in rep
+        assert "g1.t1" not in (tmp_path / "ids.tsv").read_text()
+        # locus tags count only genes that are written
+        assert "BRKTEST_000010" in out and "BRKTEST_000020" not in out
+    _, out, rep = run(tmp_path, SHORT, short_genome(),
+                      "--gene-support", gene_support(tmp_path, 0, 1))
+    assert [x[6]["ID"] for x in rows(out) if x[1] == "gene"] == ["g1", "g2"]
+    a = [x for x in rows(out) if x[1] == "CDS"][0][6]
+    assert a["inference"].startswith("ab initio prediction:AUGUSTUS")
+    assert "short_cds_kept_with_hint_support\t1" in rep
+    # partial short CDS are not subject to the minimum
+    gff = SHORT.replace("X1\tAUGUSTUS\tstart_codon\t1001\t1003\t.\t+\t0\tParent=g1.t1\n", "")
+    gff = gff.replace("\tCDS\t1001\t1051\t.\t+\t0", "\tCDS\t1004\t1051\t.\t+\t0")
+    _, out, rep = run(tmp_path, gff, short_genome())
+    assert [x[6]["ID"] for x in rows(out) if x[1] == "gene"] == ["g1", "g2"]
+    assert "dropped_short_cds" not in rep
 
 
 # ---------------------------------------------------------------------------
@@ -494,11 +559,11 @@ def test_assembly_report_without_accession_line(tmp_path):
 def test_input_checks(tmp_path):
     # start > end is turned round, an unencoded ';' is joined to the value
     gff = SIMPLE.format(sid="X1").replace(
-        "gene\t1001\t1072\t.\t+\t.\tID=g1",
-        "gene\t1072\t1001\t.\t+\t.\tID=g1;Note=catalytic domain (part); domain X")
+        "gene\t1001\t1093\t.\t+\t.\tID=g1",
+        "gene\t1093\t1001\t.\t+\t.\tID=g1;Note=catalytic domain (part); domain X")
     _, out, rep = run(tmp_path, gff, simple_genome("X1"))
     assert_ena_shape(out)
-    assert [x[2:4] for x in rows(out) if x[1] == "gene"] == [(1001, 1072)]
+    assert [x[2:4] for x in rows(out) if x[1] == "gene"] == [(1001, 1093)]
     assert "input_start_after_end_swapped\t1" in rep
     assert "input_attribute_unencoded_semicolon\t1" in rep
     # start 0
@@ -512,8 +577,8 @@ def test_input_checks(tmp_path):
 
 
 def test_pseudo_from_input(tmp_path):
-    gff = SIMPLE.format(sid="X1").replace("\tCDS\t1001\t1072\t.\t+\t0\tParent=g1.t1",
-                                          "\tCDS\t1001\t1072\t.\t+\t0\tParent=g1.t1;pseudo=true")
+    gff = SIMPLE.format(sid="X1").replace("\tCDS\t1001\t1093\t.\t+\t0\tParent=g1.t1",
+                                          "\tCDS\t1001\t1093\t.\t+\t0\tParent=g1.t1;pseudo=true")
     _, out, rep = run(tmp_path, gff, simple_genome("X1"))
     assert_ena_shape(out)
     a = [x for x in rows(out) if x[1] == "CDS"][0][6]

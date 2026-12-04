@@ -15,7 +15,9 @@ checked against the genome).
 Input is braker_with_ncRNA.gff3 when run_ncrna = 1, else braker.gff3.
 scripts/gff3_to_ena.py keeps only INSDC qualifiers, adds locus_tag,
 product, transl_table and inference, marks partial models from start/stop
-codons in the genome, and leaves out what ENA rejects (see the report).
+codons in the genome, and leaves out what ENA rejects (see the report),
+among them complete CDS below 25 aa whose transcript has no hint support in
+gene_support.tsv.
 
 Runs on the host Python (standard library only), no container.
 """
@@ -31,6 +33,7 @@ def _ena_inputs(wildcards):
     inputs = {
         "gff3": _ena_gff3_input(wildcards),
         "genome": get_genome(wildcards.sample),
+        "gene_support": f"output/{wildcards.sample}/gene_support.tsv",
     }
     seqid_map = get_ena_settings(wildcards.sample)["seqid_map"]
     if seqid_map:
@@ -76,6 +79,7 @@ rule export_ena_gff3:
             --locus-tag-prefix {params.prefix} \
             {params.taxid} {params.seqid_map} {params.assembly_report} \
             --translation-table {params.table} \
+            --gene-support {input.gene_support} \
             --software-versions {params.versions} \
             -o {output.gff3} \
             --id-map {output.ids} \

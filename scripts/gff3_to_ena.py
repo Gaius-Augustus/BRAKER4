@@ -30,8 +30,12 @@ of 2026-11-16:
     the complement test fixtures), so that is what is written. The partial
     attribute goes on the terminal row(s) of the CDS, and on mRNA, exon and
     gene where they end at the same coordinate.
-  * Complete CDS shorter than 25 aa are rejected without evidence, so every
-    CDS carries inference="ab initio prediction:<program>[:<version>]".
+  * Complete CDS shorter than 25 aa are rejected without evidence
+    (/inference or /experiment, gff3tools LengthValidation.CDS_LENGTH). Every
+    CDS carries inference="ab initio prediction:<program>[:<version>]", but a
+    short complete CDS is kept only if its transcript has hint support in
+    --gene-support (at least one intron or exon supported); otherwise the
+    transcript is left out (and the gene, if none is left) and reported.
   * A CDS with an internal stop codon is written as pseudo (what ENA's own
     translation fix would do) and reported.
   * tRNA: product tRNA-Xxx; complete tRNAs must be 50-150 bp (summed exons),
@@ -63,7 +67,7 @@ Usage:
     gff3_to_ena.py --gff3 braker.gff3 --genome genome.fa \\
         --locus-tag-prefix BRAKR --taxid 4932 --translation-table 1 \\
         [--seqid-map seqids.tsv] [--assembly-report GCA_x_assembly_report.txt] \\
-        [--software-versions software_versions.tsv] \\
+        [--gene-support gene_support.tsv] [--software-versions software_versions.tsv] \\
         -o braker.ena.gff3 [--id-map braker.ena.ids.tsv] [--report report.txt]
 """
 
@@ -110,6 +114,8 @@ STANDALONE_TYPES = {"riboswitch": "riboswitch",
 # Mature miRNAs are about 22 nt; Rfam miRNA families model the hairpin.
 MATURE_MIRNA_MAX_LEN = 30
 TRNA_MIN_LEN, TRNA_MAX_LEN = 50, 150
+# gff3tools CDS_LENGTH: complete CDS below 25 aa need /inference or /experiment
+COMPLETE_CDS_MIN_AA = 25
 
 AMINO_ACIDS = {
     "Ala": "Ala", "Arg": "Arg", "Asn": "Asn", "Asp": "Asp", "Cys": "Cys",
@@ -297,6 +303,28 @@ class AssemblyReport:
         return None
 
 
+def read_gene_support(path):
+    """Transcript IDs with at least one intron or exon supported by hints, from
+    gene_support.tsv (scripts/gene_support_summary.py)."""
+    supported = set()
+    with open(path) as fh:
+        header = None
+        for n, line in enumerate(fh, 1):
+            if line.startswith("#") or not line.strip():
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if header is None:
+                header = {name: i for i, name in enumerate(cols)}
+                missing = {"transcript_id", "introns_sup_any", "exons_sup_any"} - set(header)
+                if missing:
+                    raise ConversionError(f"{path}: no column(s) {', '.join(sorted(missing))}")
+                continue
+            values = [cols[header[c]] for c in ("introns_sup_any", "exons_sup_any")]
+            if any(v.isdigit() and int(v) > 0 for v in values):
+                supported.add(cols[header["transcript_id"]])
+    return supported
+
+
 def read_inference(path):
     """Program name -> version string from software_versions.tsv."""
     programs = {}
@@ -467,9 +495,11 @@ def program_inference(source, programs):
     return f"ab initio prediction:{name}" + (f":{version}" if version else "")
 
 
-def build_coding_transcript(tx, kids, seq, code, programs, report, gene_pseudo=False):
+def build_coding_transcript(tx, kids, seq, code, programs, report, gene_pseudo=False,
+                            supported=frozenset()):
     """Return the output features of one protein-coding transcript, or None.
-    gene_pseudo: the gene is a pseudogene in the input."""
+    gene_pseudo: the gene is a pseudogene in the input. supported: IDs of
+    transcripts with hint support (a short complete CDS needs it)."""
     strand = tx.strand
     if strand not in "+-":
         report.note(f"{tx.id}: strand '{strand}' is not + or -, transcript left out")
@@ -539,8 +569,14 @@ def build_coding_transcript(tx, kids, seq, code, programs, report, gene_pseudo=F
     if input_pseudo and not internal_stop:
         report.counts["pseudo_from_input"] += 1
     pseudo = internal_stop or input_pseudo
-    if five_complete and three_complete and not pseudo and len(body) < 25:
+    if five_complete and three_complete and not pseudo and len(body) < COMPLETE_CDS_MIN_AA:
         report.counts["complete_cds_lt_25aa"] += 1
+        if tx.id not in supported:
+            report.note(f"{tx.id}: complete CDS of {len(body)} aa without hint support "
+                        f"(ENA needs {COMPLETE_CDS_MIN_AA} aa or evidence); left out")
+            report.counts["dropped_short_cds_without_hint_support"] += 1
+            return None
+        report.counts["short_cds_kept_with_hint_support"] += 1
 
     # exons; UTRs never overlap the CDS (stringtie2utr can label a stop codon
     # that is missing from the CDS as 3' UTR)
@@ -704,6 +740,8 @@ def convert(args):
     programs = read_inference(args.software_versions)
     seqid_map = read_seqid_map(args.seqid_map) if args.seqid_map else {}
     assembly = AssemblyReport(args.assembly_report) if args.assembly_report else None
+    # without gene_support.tsv no short complete CDS has evidence
+    supported = read_gene_support(args.gene_support) if args.gene_support else frozenset()
     if assembly:
         report.info["assembly_accession"] = assembly.accession
 
@@ -864,7 +902,7 @@ def convert(args):
         if seqid in registered:
             report.counts["sequences_length_checked_against_assembly"] += 1
         out_blocks[seqid] = finish_sequence(seqid, seq, genes_by_seq[seqid],
-                                            code, programs, report)
+                                            code, programs, report, supported)
         needed.discard(seqid)
     if needed:
         raise ConversionError("sequences with features missing from the genome: "
@@ -918,21 +956,24 @@ def convert(args):
     return report
 
 
-def finish_sequence(seqid, seq, genes, code, programs, report):
+def finish_sequence(seqid, seq, genes, code, programs, report, supported=frozenset()):
     """Build output features of all genes on one sequence; apply overlap rules."""
     built = []
     for g in genes:
         if g.kind == "coding":
-            groups = []
+            groups, kept_tx = [], set()
             for _, tx, kids, gene_pseudo in g.children:
                 feats = build_coding_transcript(tx, kids, seq, code, programs, report,
-                                                gene_pseudo)
+                                                gene_pseudo, supported)
                 if feats:
                     groups.append(feats)
+                    kept_tx.add(tx.id)
                     report.counts["mrna"] += 1
             if not groups:
+                report.counts["dropped_gene_no_transcript_left"] += 1
                 continue
             g.children = groups
+            g.braker_ids = [(gid, tid) for gid, tid in g.braker_ids if tid in kept_tx]
         for group in g.children:
             for f in group:
                 if f.end > len(seq):
@@ -1041,6 +1082,10 @@ def main():
                          "submitted assembly: sequences are written under their "
                          "GenBank accessions (unless --seqid-map names them) and "
                          "their lengths must match the genome")
+    ap.add_argument("--gene-support", default="",
+                    help="gene_support.tsv (scripts/gene_support_summary.py): a complete "
+                         "CDS below 25 aa is kept only if its transcript has an intron or "
+                         "exon supported by hints; without this file all are left out")
     ap.add_argument("--software-versions", default="",
                     help="software_versions.tsv, for program versions in /inference")
     ap.add_argument("-o", "--output", required=True)
