@@ -65,6 +65,9 @@ rule export_ena_gff3:
         assembly_report=lambda w, input: (f"--assembly-report {input.assembly_report}"
                                           if "assembly_report" in input.keys() else ""),
         table=config['translation_table'],
+        tag_numbers=(f"--locus-tag-start {config['ena_locus_tag_start']} "
+                     f"--locus-tag-step {config['ena_locus_tag_step']} "
+                     f"--locus-tag-digits {config['ena_locus_tag_digits']}"),
         versions="output/{sample}/software_versions.tsv"
     threads: 1
     resources:
@@ -76,7 +79,7 @@ rule export_ena_gff3:
         python3 {script_dir}/gff3_to_ena.py \
             --gff3 {input.gff3} \
             --genome {input.genome} \
-            --locus-tag-prefix {params.prefix} \
+            --locus-tag-prefix {params.prefix} {params.tag_numbers} \
             {params.taxid} {params.seqid_map} {params.assembly_report} \
             --translation-table {params.table} \
             --gene-support {input.gene_support} \

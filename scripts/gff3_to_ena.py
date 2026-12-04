@@ -16,7 +16,7 @@ partial CDS, because it still reads partial in genomic orientation:
     ##sequence-region before the features of each sequence.
   * Every attribute except ID, Parent and partial becomes an INSDC qualifier,
     so only INSDC qualifiers are written: locus_tag, product, transl_table,
-    codon_start, inference, partial, pseudo, note, Dbxref.
+    codon_start, inference, experiment, partial, pseudo, note, Dbxref.
   * Feature types must map to an INSDC feature: start_codon, stop_codon and
     intron rows are dropped; RNA types are kept (they map to ncRNA with an
     ncRNA_class, or to tRNA, rRNA).
@@ -27,6 +27,9 @@ partial CDS, because it still reads partial in genomic orientation:
     which is what the INSDC translation reads.
   * locus_tag: PREFIX_number, PREFIX 3-12 upper-case letters/digits starting
     with a letter (registered with ENA), on the gene and all its features.
+    Numbers in genome order from --locus-tag-start in steps of
+    --locus-tag-step (default 10, 20, 30, ...), zero-padded to
+    --locus-tag-digits (default as many as needed, at least 6).
   * partial: a model without start codon (or that does not start with one) is
     5' partial, one without in-frame stop codon is 3' partial. Written in
     biological orientation, as the ENA GFF3 page specifies: start = 5' end,
@@ -39,8 +42,14 @@ partial CDS, because it still reads partial in genomic orientation:
     (/inference or /experiment, gff3tools LengthValidation.CDS_LENGTH). Every
     CDS carries inference="ab initio prediction:<program>[:<version>]", but a
     short complete CDS is kept only if its transcript has hint support in
-    --gene-support (at least one intron or exon supported); otherwise the
-    transcript is left out (and the gene, if none is left) and reported.
+    --gene-support (at least one intron or exon supported) or the input CDS
+    carries its own inference or experiment; otherwise the transcript is left
+    out (and the gene, if none is left) and reported.
+  * GFF3 files not written by BRAKER: product and note of the input CDS
+    (product also from the mRNA) are kept, "hypothetical protein" is used only
+    without one; inference and experiment of the input CDS are kept; with
+    source column '.' the program for /inference comes from
+    --inference-program.
   * A CDS with an internal stop codon is written as pseudo (what ENA's own
     translation fix would do) and reported.
   * tRNA: product tRNA-Xxx; complete tRNAs must be 50-150 bp (summed exons),
@@ -70,9 +79,11 @@ its sequence.
 
 Usage:
     gff3_to_ena.py --gff3 braker.gff3 --genome genome.fa \\
-        --locus-tag-prefix BRAKR --taxid 4932 --translation-table 1 \\
+        --locus-tag-prefix BRAKR [--locus-tag-start 10] [--locus-tag-step 10] \\
+        [--locus-tag-digits 6] --taxid 4932 --translation-table 1 \\
         [--seqid-map seqids.tsv] [--assembly-report GCA_x_assembly_report.txt] \\
-        [--gene-support gene_support.tsv] [--software-versions software_versions.tsv] \\
+        [--gene-support gene_support.tsv] [--inference-program PROGRAM[:VERSION]] \\
+        [--software-versions software_versions.tsv] \\
         -o braker.ena.gff3 [--id-map braker.ena.ids.tsv] [--report report.txt]
 """
 
@@ -484,8 +495,13 @@ class Gene:
         return max(f.end for group in self.children for f in group)
 
 
-def program_inference(source, programs):
-    """INSDC /inference for a gene model predicted by `source`."""
+def program_inference(source, programs, fallback=""):
+    """INSDC /inference for a gene model predicted by `source`. Without a
+    source (column 2 is '.', GFF3 files not written by BRAKER) the program is
+    `fallback` (--inference-program, PROGRAM[:VERSION]), or none."""
+    if source in ("", "."):
+        fallback = re.sub(r"\s+", "_", fallback.strip())
+        return "ab initio prediction" + (f":{fallback}" if fallback else "")
     if "augustus" in source.lower():
         name = "AUGUSTUS"
     elif source.lower() == "gmst":
@@ -501,10 +517,12 @@ def program_inference(source, programs):
 
 
 def build_coding_transcript(tx, kids, seq, code, programs, report, gene_pseudo=False,
-                            supported=frozenset()):
+                            supported=frozenset(), inference_program=""):
     """Return the output features of one protein-coding transcript, or None.
     gene_pseudo: the gene is a pseudogene in the input. supported: IDs of
-    transcripts with hint support (a short complete CDS needs it)."""
+    transcripts with hint support (a short complete CDS needs it, unless the
+    input CDS carries inference or experiment). inference_program: program
+    for /inference when the source column is '.'."""
     strand = tx.strand
     if strand not in "+-":
         report.note(f"{tx.id}: strand '{strand}' is not + or -, transcript left out")
@@ -574,9 +592,23 @@ def build_coding_transcript(tx, kids, seq, code, programs, report, gene_pseudo=F
     if input_pseudo and not internal_stop:
         report.counts["pseudo_from_input"] += 1
     pseudo = internal_stop or input_pseudo
+    # Annotation from the input (GFF3 files not written by BRAKER): product and
+    # note on the CDS (or product on the mRNA), inference and experiment.
+    def cds_value(key):
+        return next((k.attrs[key] for k in cds_in if k.attrs.get(key)), "")
+    in_product = cds_value("product") or tx.attrs.get("product", "")
+    in_notes = []
+    for k in cds_in:
+        for key in ("note", "Note"):
+            if k.attrs.get(key) and k.attrs[key] not in in_notes:
+                in_notes.append(k.attrs[key])
+    in_inference, in_experiment = cds_value("inference"), cds_value("experiment")
+
     if five_complete and three_complete and not pseudo and len(body) < COMPLETE_CDS_MIN_AA:
         report.counts["complete_cds_lt_25aa"] += 1
-        if tx.id not in supported:
+        if in_inference or in_experiment:
+            report.counts["short_cds_kept_with_input_evidence"] += 1
+        elif tx.id not in supported:
             report.note(f"{tx.id}: complete CDS of {len(body)} aa without hint support "
                         f"(ENA needs {COMPLETE_CDS_MIN_AA} aa or evidence); left out")
             report.counts["dropped_short_cds_without_hint_support"] += 1
@@ -617,15 +649,27 @@ def build_coding_transcript(tx, kids, seq, code, programs, report, gene_pseudo=F
     cds_f = OutFeature("CDS", src, strand, cds, fid=f"cds-{tx.id}", parent=tx.id)
     bio_phases = phases(bio, phase0)
     cds_f.row_phases = bio_phases if strand == "+" else bio_phases[::-1]
-    cds_f.attrs["product"] = "hypothetical protein"
-    cds_f.attrs["inference"] = program_inference(src, programs)
+    if in_product:
+        report.counts["product_from_input"] += 1
+    cds_f.attrs["product"] = in_product or "hypothetical protein"
+    if in_inference:
+        cds_f.attrs["inference"] = in_inference
+    else:
+        if src in ("", "."):
+            report.counts["inference_without_source_column"] += 1
+        cds_f.attrs["inference"] = program_inference(src, programs, inference_program)
+    if in_experiment:
+        cds_f.attrs["experiment"] = in_experiment
+    notes = list(in_notes)
     if pseudo:
         cds_f.attrs.pop("product")
         cds_f.attrs["pseudo"] = "true"
         if internal_stop:
-            cds_f.attrs["note"] = "internal stop codon"
+            notes.append("internal stop codon")
     else:
         cds_f.attrs["transl_table"] = str(code.table)
+    if notes:
+        cds_f.attrs["note"] = "; ".join(notes)
     if phase0:
         cds_f.attrs["codon_start"] = str(phase0 + 1)
     feats.append(cds_f)
@@ -907,7 +951,8 @@ def convert(args):
         if seqid in registered:
             report.counts["sequences_length_checked_against_assembly"] += 1
         out_blocks[seqid] = finish_sequence(seqid, seq, genes_by_seq[seqid],
-                                            code, programs, report, supported)
+                                            code, programs, report, supported,
+                                            args.inference_program)
         needed.discard(seqid)
     if needed:
         raise ConversionError("sequences with features missing from the genome: "
@@ -926,15 +971,21 @@ def convert(args):
     # locus tags in output order
     order = [s for s in seqids_with_features if out_blocks.get(s)]
     n_genes = sum(1 for s in order for g in out_blocks[s] if g.kind != "standalone")
-    width = max(6, len(str(n_genes * 10)))
-    counter = 0
+    start, step = args.locus_tag_start, args.locus_tag_step
+    last = start + step * max(n_genes - 1, 0)
+    width = args.locus_tag_digits or max(6, len(str(last)))
+    if len(str(last)) > width:
+        raise ConversionError(
+            f"{n_genes} genes need locus_tag numbers up to {last}, which do not fit "
+            f"into {width} digits; raise --locus-tag-digits or lower the step")
+    number = start - step
     id_map = []
     for s in order:
         for g in out_blocks[s]:
             if g.kind == "standalone":
                 continue
-            counter += 10
-            tag = f"{prefix}_{counter:0{width}d}"
+            number += step
+            tag = f"{prefix}_{number:0{width}d}"
             for group in [[g.gene]] + g.children:
                 for f in group:
                     f.attrs = {"locus_tag": tag, **f.attrs}
@@ -961,7 +1012,8 @@ def convert(args):
     return report
 
 
-def finish_sequence(seqid, seq, genes, code, programs, report, supported=frozenset()):
+def finish_sequence(seqid, seq, genes, code, programs, report, supported=frozenset(),
+                    inference_program=""):
     """Build output features of all genes on one sequence; apply overlap rules."""
     built = []
     for g in genes:
@@ -969,7 +1021,7 @@ def finish_sequence(seqid, seq, genes, code, programs, report, supported=frozens
             groups, kept_tx = [], set()
             for _, tx, kids, gene_pseudo in g.children:
                 feats = build_coding_transcript(tx, kids, seq, code, programs, report,
-                                                gene_pseudo, supported)
+                                                gene_pseudo, supported, inference_program)
                 if feats:
                     groups.append(feats)
                     kept_tx.add(tx.id)
@@ -1081,6 +1133,14 @@ def main():
     ap.add_argument("--genome", required=True, help="genome FASTA the annotation refers to")
     ap.add_argument("--locus-tag-prefix", required=True,
                     help="locus_tag prefix registered with ENA")
+    ap.add_argument("--locus-tag-start", type=int, default=10,
+                    help="number of the first locus_tag (default 10)")
+    ap.add_argument("--locus-tag-step", type=int, default=10,
+                    help="step between locus_tag numbers (default 10, leaves room "
+                         "for genes added later)")
+    ap.add_argument("--locus-tag-digits", type=int, default=0,
+                    help="digits of the locus_tag number, zero-padded (default: "
+                         "as many as needed, at least 6)")
     ap.add_argument("--taxid", default="", help="NCBI taxonomy ID for ##species")
     ap.add_argument("--translation-table", type=int, default=1)
     ap.add_argument("--seqid-map", default="",
@@ -1094,12 +1154,19 @@ def main():
                     help="gene_support.tsv (scripts/gene_support_summary.py): a complete "
                          "CDS below 25 aa is kept only if its transcript has an intron or "
                          "exon supported by hints; without this file all are left out")
+    ap.add_argument("--inference-program", default="",
+                    help="PROGRAM[:VERSION] for /inference when the GFF3 source column "
+                         "is '.' (files not written by BRAKER); without it such CDS get "
+                         "inference=\"ab initio prediction\"")
     ap.add_argument("--software-versions", default="",
                     help="software_versions.tsv, for program versions in /inference")
     ap.add_argument("-o", "--output", required=True)
     ap.add_argument("--id-map", default="", help="TSV: BRAKER gene/transcript ID -> locus_tag")
     ap.add_argument("--report", default="", help="conversion report (default: stderr)")
     args = ap.parse_args()
+    if args.locus_tag_start < 0 or args.locus_tag_step < 1 or args.locus_tag_digits < 0:
+        sys.exit("ERROR: --locus-tag-start must be >= 0, --locus-tag-step >= 1 "
+                 "and --locus-tag-digits >= 0")
     if args.taxid and not args.taxid.isdigit():
         sys.exit(f"ERROR: --taxid must be a number, got '{args.taxid}'")
     try:

@@ -70,6 +70,9 @@ _env_overrides = {
     'BRAKER4_AUTO_MODE_FALLBACK':             ('PARAMS', 'auto_mode_fallback'),
     'BRAKER4_FALLBACK_MIN_INTRONS':           ('PARAMS', 'fallback_min_introns'),
     'BRAKER4_TRANSLATION_TABLE':              ('PARAMS', 'translation_table'),
+    'BRAKER4_ENA_LOCUS_TAG_START':            ('PARAMS', 'ena_locus_tag_start'),
+    'BRAKER4_ENA_LOCUS_TAG_STEP':             ('PARAMS', 'ena_locus_tag_step'),
+    'BRAKER4_ENA_LOCUS_TAG_DIGITS':           ('PARAMS', 'ena_locus_tag_digits'),
     'BRAKER4_GC_DONOR':                       ('PARAMS', 'gc_donor'),
     'BRAKER4_ALLOW_HINTED_SPLICESITES':       ('PARAMS', 'allow_hinted_splicesites'),
     'BRAKER4_RUN_NCRNA':                      ('PARAMS', 'run_ncrna'),
@@ -328,6 +331,20 @@ config['fallback_min_introns'] = config_parser.getint(
 config['translation_table'] = config_parser.getint(
     'PARAMS', 'translation_table', fallback=1
 )
+
+# Numbering of the locus tags in the ENA GFF3 export (samples with
+# ena_locus_tag_prefix): PREFIX_<number>, numbers from start in steps of step,
+# zero-padded to digits (0 = as many as needed, at least 6).
+config['ena_locus_tag_start'] = config_parser.getint('PARAMS', 'ena_locus_tag_start', fallback=10)
+config['ena_locus_tag_step'] = config_parser.getint('PARAMS', 'ena_locus_tag_step', fallback=10)
+config['ena_locus_tag_digits'] = config_parser.getint('PARAMS', 'ena_locus_tag_digits', fallback=0)
+if (config['ena_locus_tag_start'] < 0 or config['ena_locus_tag_step'] < 1
+        or config['ena_locus_tag_digits'] < 0):
+    raise ValueError(
+        f"Invalid ENA locus tag numbering: ena_locus_tag_start = "
+        f"{config['ena_locus_tag_start']} (must be >= 0), ena_locus_tag_step = "
+        f"{config['ena_locus_tag_step']} (>= 1), ena_locus_tag_digits = "
+        f"{config['ena_locus_tag_digits']} (>= 0, 0 = automatic)")
 # GeneMark-ES (gmes_petap.pl) inside the teambraker/braker3 container
 # hard-rejects any genetic code except 1, 6, and 29. Verified at gmes_petap.pl
 # sub CheckGcode — it exits with "error, input genetic code X is not supported"
