@@ -1523,7 +1523,7 @@ The export:
 -   leaves out complete CDS shorter than 25 amino acids unless their transcript has hint support in `gene_support.tsv` (at least one intron or exon supported). ENA accepts such short CDS only with evidence; the ones kept carry the `inference` above. Partial CDS are not affected;
 -   assigns locus tags `PREFIX_000010`, `PREFIX_000020`, ... in genome order, on each gene and all its parts;
 -   drops `start_codon`, `stop_codon` and `intron` rows, and includes the stop codon in the CDS;
--   marks models without a start or stop codon in the genome as `partial`;
+-   marks models without a start or stop codon in the genome as `partial`, in biological orientation as the ENA GFF3 page specifies (`start` is the 5' end, on the minus strand the higher coordinate). ENA's validator gff3tools reads it this way from version 6.0.0 on; gff3tools 5.5.1, bundled with Webin-CLI 11.0.0, accepts the file but adds partial markers of its own on minus-strand partial CDS;
 -   names tRNAs `tRNA-Xxx` and leaves out features ENA rejects: tRNAs outside 50-150 bp, tRNAs inside a CDS, and rRNAs overlapping a CDS or another rRNA on the same strand. They are listed in `braker.ena.report.txt`.
 -   with `ena_assembly_report`, writes each sequence under its GenBank accession and stops if a sequence with features is missing from the assembly or differs in length from it (the annotation must be made on the submitted sequences);
 -   stops on coordinates below 1 and on features whose parent is on another sequence; turns round start > end and joins a value cut at an unencoded `;` back together, and counts both in the report;

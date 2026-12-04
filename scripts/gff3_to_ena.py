@@ -6,7 +6,11 @@ annotation, ANALYSIS_TYPE DECOUPLED_ANNOTATION).
 Format: https://ena-docs.readthedocs.io/en/latest/submit/gff3.html
 Rules followed here are the ones ENA's validator gff3tools
 (https://github.com/enasequence/gff3tools) enforces, as of its main branch
-of 2026-11-16:
+of 2026-12-03 (commit ad73ea2, version 6.0.0 and later). Output of the ES
+test scenario and a synthetic set of partial models on both strands pass
+gff3tools validation at ad73ea2 and at 5.5.1 (the version in Webin-CLI
+11.0.0) without errors; 5.5.1 adds partial markers of its own on minus-strand
+partial CDS, because it still reads partial in genomic orientation:
 
   * ##gff-version 3, optional ##species with the NCBI taxonomy URI, and one
     ##sequence-region before the features of each sequence.
@@ -24,12 +28,13 @@ of 2026-11-16:
   * locus_tag: PREFIX_number, PREFIX 3-12 upper-case letters/digits starting
     with a letter (registered with ENA), on the gene and all its features.
   * partial: a model without start codon (or that does not start with one) is
-    5' partial, one without in-frame stop codon is 3' partial. gff3tools reads
-    partial in genomic orientation (start = lower coordinate, end = upper
-    coordinate, also on the minus strand: GFF3Feature.isFivePrimePartial and
-    the complement test fixtures), so that is what is written. The partial
-    attribute goes on the terminal row(s) of the CDS, and on mRNA, exon and
-    gene where they end at the same coordinate.
+    5' partial, one without in-frame stop codon is 3' partial. Written in
+    biological orientation, as the ENA GFF3 page specifies: start = 5' end,
+    end = 3' end, so on the minus strand partial=start marks the upper
+    coordinate (gff3tools >= 6.0.0, commit acd217b of 2026-11-30;
+    gff3tools 5.x, bundled with Webin-CLI 11.0.0, read it in genomic
+    orientation). The partial attribute goes on the terminal row(s) of the
+    CDS, and on mRNA, exon and gene where they end at the same coordinate.
   * Complete CDS shorter than 25 aa are rejected without evidence
     (/inference or /experiment, gff3tools LengthValidation.CDS_LENGTH). Every
     CDS carries inference="ab initio prediction:<program>[:<version>]", but a
@@ -1054,13 +1059,16 @@ def write_feature(out, seqid, f):
         base.append(f"{key}=" + ",".join(encode(v) for v in values))
     for i, (s, e) in enumerate(rows):
         attrs = list(base)
+        # biological orientation: on the minus strand the 5' end ("start")
+        # is the upper coordinate
+        lo_value, hi_value = ("end", "start") if f.strand == "-" else ("start", "end")
         partial = []
         if f.partial_lo and i == 0:
-            partial.append("start")
+            partial.append(lo_value)
         if f.partial_hi and i == len(rows) - 1:
-            partial.append("end")
+            partial.append(hi_value)
         if partial:
-            attrs.append("partial=" + ",".join(partial))
+            attrs.append("partial=" + ",".join(sorted(partial, reverse=True)))
         col9 = ";".join(attrs)
         phase = str(f.row_phases[i]) if f.type == "CDS" else "."
         out.write("\t".join([seqid, f.source or ".", f.type, str(s), str(e), ".",

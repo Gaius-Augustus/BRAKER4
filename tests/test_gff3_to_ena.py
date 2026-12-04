@@ -3,8 +3,9 @@ Tests for scripts/gff3_to_ena.py (BRAKER4 GFF3 -> GFF3 for ENA decoupled
 annotation, https://ena-docs.readthedocs.io/en/latest/submit/gff3.html).
 
 The expectations follow ENA's validator gff3tools (enasequence/gff3tools,
-main of 2026-11-16): only INSDC qualifiers, one ID per multi-row feature,
-codon_start for the frame, partial in genomic orientation, locus_tag
+main of 2026-12-03, commit ad73ea2): only INSDC qualifiers, one ID per multi-row feature,
+codon_start for the frame, partial in biological orientation (gff3tools
+>= 6.0.0 and the ENA GFF3 page), locus_tag
 PREFIX_number, tRNA/rRNA overlap and length rules.
 
 All test data is synthetic: a random genome with planted gene models.
@@ -203,9 +204,10 @@ def test_complete_and_5prime_partial(tmp_path):
     cds2 = [x for x in r if x[1] == "CDS" and x[2] > 2000]
     assert [(x[2], x[3], x[5]) for x in cds2] == [(3001, 3124, "1")]
     a = cds2[0][6]
-    assert a["codon_start"] == "2" and a["partial"] == "end"
+    # biological orientation: the 5' end is "start", also on the minus strand
+    assert a["codon_start"] == "2" and a["partial"] == "start"
     for t in ("mRNA", "gene", "exon"):
-        assert [x for x in r if x[1] == t and x[2] > 2000][0][6]["partial"] == "end"
+        assert [x for x in r if x[1] == t and x[2] > 2000][0][6]["partial"] == "start"
     assert "partial_5prime\t1" in rep
 
 
@@ -590,3 +592,22 @@ def test_pseudo_from_input(tmp_path):
     gene = [x for x in rows(out) if x[1] == "gene"][0][6]
     cds = [x for x in rows(out) if x[1] == "CDS"][0][6]
     assert gene["pseudo"] == "true" and cds["pseudo"] == "true"
+
+
+def test_minus_strand_3prime_partial_is_end(tmp_path):
+    """Minus strand without stop codon: the 3' end is the lower coordinate,
+    written as partial=end (biological orientation)."""
+    gen = Genome(3000, seed=9)
+    bio = "ATG" + codons(gen.rng, 40)               # no stop, 123 nt
+    gen.put(1001, rc(bio))                          # 1001..1123
+    gff = (
+        "X1\tAUGUSTUS\tgene\t1001\t1123\t.\t-\t.\tID=g1\n"
+        "X1\tAUGUSTUS\tmRNA\t1001\t1123\t.\t-\t.\tID=g1.t1;Parent=g1\n"
+        "X1\tAUGUSTUS\tCDS\t1001\t1123\t.\t-\t0\tParent=g1.t1\n"
+        "X1\tAUGUSTUS\tstart_codon\t1121\t1123\t.\t-\t0\tParent=g1.t1\n"
+    )
+    _, out, rep = run(tmp_path, gff, ">X1\n" + gen.text() + "\n")
+    assert_ena_shape(out)
+    for t in ("gene", "mRNA", "exon", "CDS"):
+        assert [x for x in rows(out) if x[1] == t][0][6]["partial"] == "end"
+    assert "partial_3prime\t1" in rep
