@@ -61,10 +61,8 @@ __pycache__/
 test_scenarios/test_results_*/
 test_scenarios_local/test_results_*/
 
-graphify-out/*
-!graphify-out/graph.json
-!graphify-out/GRAPH_REPORT.md
-!graphify-out/manifest.json
+# Knowledge graph, local only (rebuilt by git hooks, contains local paths)
+graphify-out/
 
 # pixi environments
 .pixi/
