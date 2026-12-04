@@ -12,6 +12,10 @@ Input:
 Output:
     - GFF file with intron hints
 
+bam2hints discards an alignment with a gap of 15 to 31 bp (gaps up to 14 bp
+are closed as deletions). With [PARAMS] min_intron_len = N the limit is N
+(--minintronlen), so that introns from N bp give hints.
+
 Container: BRAKER3_CONTAINER (teambraker/braker3, tag pinned in the Snakefile; contains augustus/bin/bam2hints)
 """
 
@@ -29,7 +33,10 @@ rule bam2hints:
         # RNA-Seq check of the automatic mode fallback (check_evidence.smk)
         # then sends an ET sample to ES and an ETP sample to EP mode
         allow_empty=lambda wildcards: 1 if (config.get("auto_mode_fallback", True)
-                                            and get_braker_mode(wildcards.sample) in ("et", "etp")) else 0
+                                            and get_braker_mode(wildcards.sample) in ("et", "etp")) else 0,
+        # [PARAMS] min_intron_len: introns from N bp instead of 32
+        min_intron=lambda wildcards: (f"--minintronlen={config['min_intron_len']}"
+                                      if config.get("min_intron_len") else "")
     threads: 1
     resources:
         mem_mb=mem_single_thread,
@@ -40,7 +47,7 @@ rule bam2hints:
         r"""
         # Run bam2hints from AUGUSTUS
         bam2hints \
-            --intronsonly \
+            --intronsonly {params.min_intron} \
             --in={input.bam} \
             --out={output.hints} \
             2>&1 | tee {log}

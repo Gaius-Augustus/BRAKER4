@@ -85,6 +85,10 @@ rule run_genemark_etp_isoseq:
         # always 1 because validate_samples refuses other tables in ETP, IsoSeq
         # and dual mode.
         translation_table=config.get("translation_table", 1),
+        # [PARAMS] min_intron_len: bam2hints inside gmetp.pl with
+        # --minintronlen (wrapper in the shadow tree)
+        shadow_opts=(f"--bam2hints-minintronlen {config['min_intron_len']}"
+                     if config.get("min_intron_len") else ""),
         tmp_root=TMP_ROOT
     container:
         BRAKER3_CONTAINER
@@ -191,12 +195,15 @@ YAMLEOF
         # Spaln dispatcher fix for ProtHint inside gmetp.pl (#98), see
         # run_genemark_etp.smk.
         SHADOW_DIR=$outDir.bin
-        if bash {script_dir}/make_prothint_shadow.sh $SHADOW_DIR >> {log} 2>&1 && [ -x $SHADOW_DIR/gmetp.pl ]; then
+        if bash {script_dir}/make_prothint_shadow.sh {params.shadow_opts} $SHADOW_DIR >> {log} 2>&1 && [ -x $SHADOW_DIR/gmetp.pl ]; then
             GMETP=$SHADOW_DIR/gmetp.pl
             echo "[INFO] ProtHint will use the process-based Spaln dispatcher (#98)" >> {log}
         else
             GMETP=gmetp.pl
             echo "[WARNING] could not install the Spaln dispatcher fix (#98), using the container's ProtHint" >> {log}
+            if [ -n "{params.shadow_opts}" ]; then
+                echo "[WARNING] min_intron_len: GeneMark-ETP runs its own bam2hints, which ignores alignments with introns shorter than 32 bp" >> {log}
+            fi
         fi
 
         GMES_CORES={threads}

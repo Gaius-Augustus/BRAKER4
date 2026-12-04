@@ -342,7 +342,7 @@ Consult your HPC administrator if Singularity is not available. BRAKER4 will aut
 | BUSCO | `ezlabgva/busco:v6.1.0_cv2` | 801 MB | BUSCO completeness assessment |
 | AGAT | `quay.io/biocontainers/agat:1.4.1--pl5321hdfd78af_0` | 370 MB | GTF↔GFF3 conversion, normalization |
 | OMArk | `quay.io/biocontainers/omark:0.4.1--pyh7e72e81_0` | 455 MB | OMArk + OMAmer (optional, only when `run_omark = 1`) |
-| pyVARUS | `gaiusaugustus/pyvarus:v2.1.3` | 458 MB (compressed) | pyVARUS sampling of RNA-Seq from SRA and, with `varus_fastq = 1`, from local FASTQ libraries (optional Logan pre-screen), plus HISAT2, minimap2, samtools, sra-tools, zstd (optional). Built from [pyVARUS/docker](https://github.com/Gaius-Augustus/pyVARUS/tree/main/docker) |
+| pyVARUS | `gaiusaugustus/pyvarus:v2.2.1` | 468 MB (compressed) | pyVARUS sampling of RNA-Seq from SRA and, with `varus_fastq = 1`, from local FASTQ libraries (optional Logan pre-screen), plus HISAT2, rustar-aligner, minimap2, samtools, sra-tools, zstd (optional). Built from [pyVARUS/docker](https://github.com/Gaius-Augustus/pyVARUS/tree/main/docker) |
 | minimap2 + minisplice | `katharinahoff/minimap-minisplice:v0.1` | ~200 MB | minimap2 ≥ 2.29 splice:hq for IsoSeq alignment, plus the minisplice CNN splice-site scorer (only when an IsoSeq FASTA/FASTQ is provided unaligned; minisplice is used only when `use_minisplice = 1`) |
 | pybarrnap | `quay.io/biocontainers/pybarrnap:0.5.1--pyhdfd78af_0` | 115 MB | rRNA prediction (only when `run_ncrna = 1`) |
 | tRNAscan-SE | `quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0` | 32 MB | tRNA prediction (only when `run_ncrna = 1`) |
@@ -529,7 +529,7 @@ pybarrnap_image = docker://quay.io/biocontainers/pybarrnap:0.5.1--pyhdfd78af_0
 busco_image = docker://ezlabgva/busco:v6.1.0_cv2
 omark_image = docker://quay.io/biocontainers/omark:0.4.1--pyh7e72e81_0
 tetools_image = docker://dfam/tetools:2.01
-varus_image = docker://gaiusaugustus/pyvarus:v2.1.3
+varus_image = docker://gaiusaugustus/pyvarus:v2.2.1
 trnascan_image = docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0
 feelnc_image = docker://quay.io/biocontainers/feelnc:0.2--pl526_0
 infernal_image = docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2
@@ -543,7 +543,8 @@ use_varus = 0                       # currently has no effect: VARUS runs when v
 varus_logan = 0                     # set to 1 to run the pyVARUS Logan pre-screen
 varus_fastq = 0                     # set to 1 to let pyVARUS sample reads from the local FASTQ libraries (fastq_r1/fastq_r2)
 varus_max_batches = 1000            # upper bound on the number of 50,000-read-pair batches of one pyVARUS run
-rnaseq_aligner = hisat2             # aligner for FASTQ and SRA reads: "hisat2" (default) or "rustar"
+rnaseq_aligner = hisat2             # aligner for FASTQ, SRA and VARUS reads: "hisat2" (default) or "rustar"
+# min_intron_len = 20               # species with introns shorter than 39 bp (ciliates): introns from this length (15-38)
 skip_optimize_augustus = 0          # set to 1 to skip AUGUSTUS optimization (saves time)
 skip_single_exon_downsampling = 0   # set to 1 to disable single-exon training-gene downsampling
 downsampling_lambda = 2             # Poisson lambda for single-exon downsampling (lower = more aggressive)
@@ -995,7 +996,7 @@ Upper bound on the number of batches of one pyVARUS run, for SRA and local sampl
 
 ### rnaseq_aligner
 
-Aligner for the FASTQ libraries (`fastq_r1`/`fastq_r2`, `fastq_single`) and the SRA runs (`sra_ids`) of every sample: `hisat2` (default) or `rustar`. Can also be set via `BRAKER4_RNASEQ_ALIGNER=rustar`. The setting applies to all samples of a run.
+Aligner for the FASTQ libraries (`fastq_r1`/`fastq_r2`, `fastq_single`), the SRA runs (`sra_ids`) and the pyVARUS batches of every sample: `hisat2` (default) or `rustar`. Can also be set via `BRAKER4_RNASEQ_ALIGNER=rustar`. The setting applies to all samples of a run.
 
 [rustar](https://github.com/scverse/rustar-aligner) is a Rust reimplementation of the STAR aligner (Dobin et al., 2013). BRAKER4 runs it in its own container ([containers/rustar/](containers/rustar/), image `rustar_image` in `[containers]`) at a fixed upstream commit. It builds an index of the masked genome in `output/<sample>/rustar/index/` (`--genomeSAindexNbases` and `--genomeChrBinNbits` are set from the genome size and number of sequences, as the STAR manual advises), aligns every library in two-pass mode (`--twopassMode Basic`: junctions found in a first pass are added to the index for the second pass, per library) with `--outSAMstrandField intronMotif`, and writes `output/<sample>/rustar_aligned/<library>.sorted.bam`. The rustar version goes into `software_versions.tsv` and the methods text of the report.
 
@@ -1004,9 +1005,35 @@ Things to know before switching:
 - **Speed.** On *O. tauri* (13 Mb genome, 2.3 million read pairs, 8 threads) rustar took 6 min 12 s in two-pass mode, HISAT2 55 s (index and alignment, measured 2026-12-02).
 - **Memory.** Index build and alignment need about 10 bytes of RAM per genome base, as STAR does (about 30 GB for a human-sized genome); HISAT2 needs far less. The index rule logs an estimate and warns when it exceeds `mem_of_node`. Large plant genomes may not fit on a node.
 - **Accuracy.** Whether rustar gives better gene predictions than HISAT2 has not been benchmarked in BRAKER4 yet. HISAT2 stays the default until that is done.
-- **VARUS.** Runs with `varus_genus`/`varus_species` or `varus_fastq = 1` are not affected: pyVARUS aligns with its own HISAT2.
+- **VARUS.** pyVARUS (>= 2.2.0) aligns its batches with the same aligner (`varus index` and `varus run` with `--aligner rustar`, index in `rustaridx`). With rustar it needs about 30 bytes of memory per genome base while it inserts the junctions it has found into its index; the `run_varus` rule logs an estimate and warns when it exceeds `mem_of_node`. The report names the aligner of the VARUS run.
+- **Short introns.** HISAT2 does not align introns shorter than 20 bp; rustar does, with `min_intron_len` below 20 (see [min_intron_len](#min_intron_len)).
 - Unmapped reads are not written to the rustar BAM (HISAT2 writes them), so read counts in the logs differ between the two aligners.
 - Changing the aligner of a finished run makes Snakemake align the reads again and recompute the sample.
+
+### min_intron_len
+
+For species with many introns shorter than 39 bp, such as ciliates (*Paramecium*: most introns 20 to 35 bp; *Stentor coeruleus*: about 15 bp). Empty by default: BRAKER4 then behaves as before, and such introns are lost on the way from the reads to the genes. Set it to the length of the shortest introns you expect, from 15 to 38 (`min_intron_len = 20`, or `BRAKER4_MIN_INTRON_LEN=20`). The setting applies to all samples of a run.
+
+What is lost without the setting, and what the setting changes:
+
+| Step | Without the setting | With `min_intron_len = N` |
+|---|---|---|
+| RNA-Seq intron hints (`bam2hints`, hints for GeneMark-ET and AUGUSTUS) | an alignment with a gap of 15 to 31 bp is discarded as a whole | introns from N bp give hints (`--minintronlen=N`); gaps up to 14 bp are still closed as deletions |
+| Intron hints of GeneMark-ETP (`gmetp.pl` runs its own `bam2hints`; also the hints AUGUSTUS gets in ETP mode) | the same | `bam2hints` in the copy of the GeneMark-ETP `bin` tree that BRAKER4 runs (`scripts/make_prothint_shadow.sh`) is a wrapper that adds `--minintronlen=N` and writes one line per call to the GeneMark-ETP log |
+| AUGUSTUS hints | intron hints shorter than 39 bp are ignored (`min_intron_len` of AUGUSTUS) | `min_intron_len N` in the parameter file of the new species |
+| AUGUSTUS intron model | the generic splice-site windows of a new species (`dss_end` 4, `ass_upwindow_size` 30, `ass_start` 3) need at least 42 bp of intron, so shorter introns cannot be predicted, with or without hints. `optimize_augustus.pl` may shrink the windows when the training genes have short introns (it did on *P. bursaria* and *S. coeruleus*), but not with `skip_optimize_augustus = 1` | the windows are made just small enough for N bp: first `ass_upwindow_size` (down to 8), then `ass_start` and `dss_end` (down to 1); for example N = 25: `ass_upwindow_size` 13; N = 15: `dss_end` 1, `ass_upwindow_size` 8, `ass_start` 1. Their ranges in the species' `metapars.cfg` are capped at these values so that `optimize_augustus.pl` keeps them |
+| rustar (`rnaseq_aligner = rustar`, also inside pyVARUS) | gaps shorter than 21 bp are aligned as deletions | below 21, `--alignIntronMin N` |
+| HISAT2 | gaps shorter than 20 bp are aligned as deletions | unchanged; `min_intron_len` below 20 is refused at startup when BRAKER4 or pyVARUS align reads with HISAT2 (use `rnaseq_aligner = rustar`, or give BAM files) |
+| pyVARUS | as HISAT2 or rustar | `varus run --min-intron-len N` |
+
+The changes of the AUGUSTUS parameters are listed in `logs/<sample>/create_new_species/create_new_species.log` and in the methods text of the report. Only a species that BRAKER4 creates is changed. If the species already exists (a run directory used before without the setting), BRAKER4 leaves it as it is and writes a WARNING to that log when it cannot use introns of N bp; start in a new directory then.
+
+Limitations:
+
+- **GeneMark** (ES, ET, EP, ETP) does not predict introns shorter than 20 bp (`intron_DUR` in its configuration). With N below 20, such introns reach the gene set through AUGUSTUS and the RNA-Seq hints only, and the AUGUSTUS training genes, which come from GeneMark, have none.
+- Smaller splice-site windows make the AUGUSTUS splice-site models of the species less informative for all its introns. Set the option only for species that have such short introns.
+- ProtHint (protein hints in EP and ETP mode) and minimap2 (IsoSeq) keep their own limits; they were not checked for short introns.
+- Changing the setting in a run directory makes Snakemake compute the sample again from the hints on (and the alignments with rustar below 21).
 
 ### use_dev_shm
 

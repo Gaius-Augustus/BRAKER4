@@ -10,11 +10,17 @@ pyVARUS:
    from the libraries that still add coverage
 3. Produces a coordinate-sorted BAM file for use in gene prediction
 
-With varus_fastq = 1 the local libraries are not aligned in full by HISAT2
+With varus_fastq = 1 the local libraries are not aligned in full by HISAT2 or rustar
 (detect_data_types: has_fastq False, has_varus_fastq True). [PARAMS]
 varus_max_batches bounds the number of batches (50,000 read pairs each).
 
-Container: gaiusaugustus/pyvarus:v2.1.3 (built from
+[PARAMS] rnaseq_aligner and min_intron_len apply to pyVARUS as well
+(pyVARUS >= 2.2.0: varus index/run --aligner rustar, varus run
+--min-intron-len). With rustar, pyVARUS needs about 30 bytes of memory per
+genome base while it inserts known junctions into its index; the rule
+logs a WARNING when [SLURM_ARGS] mem_of_node is below that estimate.
+
+Container: gaiusaugustus/pyvarus:v2.2.1 (built from
 https://github.com/Gaius-Augustus/pyVARUS/tree/main/docker; BRAKER4 pins a
 version tag, bump it in Snakefile, rules/common.smk, config.ini.example and
 README.md together)
@@ -39,7 +45,7 @@ def get_varus_fastq_libs(sample):
 rule run_varus:
     """Run pyVARUS: sample RNA-Seq reads from SRA and/or local FASTQ, align.
 
-    Scratch: the pyVARUS outdir (HISAT2 index, batches/, VARUS.bam, the
+    Scratch: the pyVARUS outdir (HISAT2 or rustar index, batches/, VARUS.bam, the
     sorted BAM) is a private directory on the node-local disk
     (scripts/tmp_dir.sh, [paths] tmp_dir). The sorted BAM and its .csi go
     to their output paths; Coverage.csv, RunStatistics.csv, introns.gff and
@@ -64,6 +70,8 @@ rule run_varus:
         max_batches=config['varus_max_batches'],
         varus_dir=lambda wildcards: f"output/{wildcards.sample}/varus",
         use_logan=1 if config.get('varus_logan', False) else 0,
+        aligner=config.get('rnaseq_aligner', 'hisat2'),
+        min_intron_len=config.get('min_intron_len') or "",
         wrapper=os.path.join(script_dir, "run_varus_wrapper.sh"),
         tmp_root=TMP_ROOT
     threads: int(config['slurm_args']['cpus_per_task'])
@@ -89,6 +97,18 @@ rule run_varus:
             "$(( $(need_gb 10 "$GENOME_ABS") + 50 ))" "$finalDir" 2>> {log}
         trap 'rm -rf -- "$SCRATCH"' EXIT
 
+        if [ "{params.aligner}" = "rustar" ]; then
+            # rustar inserts the junctions it found into a saved index: about
+            # 30 bytes per genome base at that step (pyVARUS README)
+            GLEN=$(awk '!/^>/ {{n += length($0)}} END {{print n + 0}}' "$GENOME_ABS")
+            EST_MB=$(( GLEN * 30 / 1048576 + 1024 ))
+            echo "[INFO] pyVARUS aligns with rustar; estimated memory: $EST_MB MB (30 bytes per base + 1 GB)" >> {log}
+            if [ {resources.mem_mb} -gt 0 ] && [ "$EST_MB" -gt {resources.mem_mb} ]; then
+                echo "[WARNING] the estimate is above the memory of this job ({resources.mem_mb} MB," \
+                     "[SLURM_ARGS] mem_of_node); pyVARUS may run out of memory." >> {log}
+            fi
+        fi
+
         bash {params.wrapper} \
             "$outDir" \
             {input.genome} \
@@ -98,6 +118,8 @@ rule run_varus:
             {log} \
             {params.use_logan} \
             {params.max_batches} \
+            "{params.aligner}" \
+            "{params.min_intron_len}" \
             {params.fastq_libs}
 
         copy_back "$outDir" "$finalDir" Coverage.csv RunStatistics.csv introns.gff \
@@ -116,8 +138,12 @@ rule run_varus:
         REPORT_DIR=output/{wildcards.sample}
         source {script_dir}/report_citations.sh
         cite varus "$REPORT_DIR"
+        if [ "{params.aligner}" = "rustar" ]; then
+            cite rustar "$REPORT_DIR"
+            cite star "$REPORT_DIR"
+        fi
 
-        # Remove pyVARUS working files: per-batch tree, HISAT2 index, unsorted BAM.
+        # Remove pyVARUS working files: per-batch tree, aligner index, unsorted BAM.
         #
         # batches/<acc>/N<n>X<x>/ holds one directory per downloaded batch. pyVARUS
         # unlinks the FASTAs after alignment and the BAMs after the final merge, but

@@ -3,12 +3,17 @@
 #
 # Usage: run_varus_wrapper.sh <varus_dir> <genome> <species_name> <threads>
 #                             <output_bam> <log> <use_logan> <max_batches>
+#                             <aligner> <min_intron_len>
 #                             [R1.fq.gz,R2.fq.gz ...]
 #
 # species_name: "Genus species" for sampling from SRA; "" for no SRA sampling
 #               (then at least one local library is needed).
 # use_logan:    1 runs the pyVARUS Logan pre-screen, 0 passes --no-logan.
 # max_batches:  upper bound on the number of batches (varus run --max-batches).
+# aligner:      hisat2 (or empty) or rustar ([PARAMS] rnaseq_aligner;
+#               varus index/run --aligner, pyVARUS >= 2.2.0).
+# min_intron_len: empty (aligner's default) or N ([PARAMS] min_intron_len;
+#               varus run --min-intron-len, pyVARUS >= 2.2.0).
 # R1,R2:        local gzipped FASTQ libraries (*.fastq.gz or *.fq.gz) that
 #               pyVARUS samples from (varus run --fastq, pyVARUS >= 2.1.0).
 #               With a species name, SRA runs and local libraries compete
@@ -33,10 +38,18 @@ OUTPUT_BAM="$5"
 LOGFILE="$6"
 USE_LOGAN="${7:-0}"
 MAX_BATCHES="${8:-1000}"
-shift $(( $# < 8 ? $# : 8 ))
+ALIGNER="${9:-hisat2}"
+MIN_INTRON_LEN="${10:-}"
+shift $(( $# < 10 ? $# : 10 ))
 FASTQ_LIBS=("$@")
 
 EMAIL="${NCBI_EMAIL-katharina.hoff@uni-greifswald.de}"
+
+ALIGNER="${ALIGNER:-hisat2}"
+case "$ALIGNER" in
+    hisat2|rustar) ;;
+    *) echo "[ERROR] run_varus_wrapper.sh: aligner must be hisat2 or rustar, got '$ALIGNER'" >&2; exit 1 ;;
+esac
 
 if [ -z "$SPECIES_NAME" ] && [ "${#FASTQ_LIBS[@]}" -eq 0 ]; then
     echo "[ERROR] run_varus_wrapper.sh: neither a species name nor a local FASTQ library given" >&2
@@ -63,6 +76,21 @@ echo "[INFO] Genome:   $GENOME_ABS"       >> "$LOGFILE_ABS"
 echo "[INFO] Threads:  $THREADS"          >> "$LOGFILE_ABS"
 echo "[INFO] Out BAM:  $OUTPUT_BAM_ABS"   >> "$LOGFILE_ABS"
 echo "[INFO] Logan:    $USE_LOGAN"        >> "$LOGFILE_ABS"
+echo "[INFO] Aligner:  $ALIGNER"          >> "$LOGFILE_ABS"
+echo "[INFO] Min intron length: ${MIN_INTRON_LEN:-default}" >> "$LOGFILE_ABS"
+
+# HISAT2 (default): nothing is passed, as before. rustar has its own index
+# (a directory, rustaridx).
+ALIGNER_ARGS=()
+INDEX_PREFIX="$INDEX_DIR/hisatidx"
+ALIGNER_NAME=HISAT2
+if [ "$ALIGNER" = "rustar" ]; then
+    ALIGNER_ARGS=(--aligner rustar)
+    INDEX_PREFIX="$INDEX_DIR/rustaridx"
+    ALIGNER_NAME=rustar
+fi
+INTRON_ARGS=()
+[ -z "$MIN_INTRON_LEN" ] || INTRON_ARGS=(--min-intron-len "$MIN_INTRON_LEN")
 
 LOGAN_ARGS=()
 [[ "$USE_LOGAN" == "1" ]] || LOGAN_ARGS=(--no-logan)
@@ -107,11 +135,12 @@ if [ -n "$SPECIES_NAME" ]; then
     fi
 fi
 
-# Step 2: build HISAT2 index
-echo "[INFO] Building HISAT2 index..." >> "$LOGFILE_ABS"
+# Step 2: build the index of the aligner
+echo "[INFO] Building $ALIGNER_NAME index..." >> "$LOGFILE_ABS"
 varus index "$GENOME_ABS" \
     --outdir  "$INDEX_DIR" \
     --threads "$THREADS" \
+    "${ALIGNER_ARGS[@]}" \
     >> "$LOGFILE_ABS" 2>&1
 
 # Step 3: online sampling loop (download or extract, align, score).
@@ -124,11 +153,13 @@ VARUS_RC=0
 varus run "${SPECIES_NAME:-local FASTQ libraries}" "$GENOME_ABS" \
     "${RUNLIST_ARGS[@]}" \
     "${FASTQ_ARGS[@]}" \
-    --index   "$INDEX_DIR/hisatidx" \
+    --index   "$INDEX_PREFIX" \
     --outdir  "$VARUS_DIR_ABS" \
     --threads "$THREADS" \
     --max-batches "$MAX_BATCHES" \
     --keep-bam \
+    "${ALIGNER_ARGS[@]}" \
+    "${INTRON_ARGS[@]}" \
     "${LOGAN_ARGS[@]}" \
     >> "$LOGFILE_ABS" 2>&1 || VARUS_RC=$?
 if [ "$VARUS_RC" -eq 4 ] && [ -s "$VARUS_DIR_ABS/VARUS.bam" ]; then
@@ -182,6 +213,15 @@ TOTAL_READS=$(samtools view -c "$SORTED_BAM" 2>/dev/null || echo 0)
         echo "Local FASTQ libraries: ${#FASTQ_LIBS[@]}"
     fi
     echo "Max batches: $MAX_BATCHES"
+    if [ "$ALIGNER" = "rustar" ]; then
+        RUSTAR_VER=$(rustar-aligner --version 2>/dev/null | awk 'NR == 1 {v = $2} NR == 2 {c = $1} END {print (c != "" ? v " (" c ")" : v)}' || true)
+        echo "Aligner: rustar-aligner${RUSTAR_VER:+ $RUSTAR_VER}"
+    else
+        echo "Aligner: HISAT2"
+    fi
+    if [ -n "$MIN_INTRON_LEN" ]; then
+        echo "Min intron length: $MIN_INTRON_LEN"
+    fi
     echo "Total reads in BAM: $TOTAL_READS"
 } > "$(dirname "$OUTPUT_BAM_ABS")/varus_stats.txt"
 

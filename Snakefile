@@ -77,6 +77,7 @@ _env_overrides = {
     'BRAKER4_RUN_BEST_BY_COMPLEASM':          ('PARAMS', 'run_best_by_compleasm'),
     'BRAKER4_MASKING_TOOL':                   ('PARAMS', 'masking_tool'),
     'BRAKER4_RNASEQ_ALIGNER':                 ('PARAMS', 'rnaseq_aligner'),
+    'BRAKER4_MIN_INTRON_LEN':                 ('PARAMS', 'min_intron_len'),
     'BRAKER4_USE_MINISPLICE':                 ('PARAMS', 'use_minisplice'),
     'BRAKER4_USE_VARUS':                      ('PARAMS', 'use_varus'),
     'BRAKER4_VARUS_LOGAN':                    ('PARAMS', 'varus_logan'),
@@ -142,7 +143,7 @@ _container_defaults = {
     'busco_image':     'docker://ezlabgva/busco:v6.1.0_cv2',
     'omark_image':     'docker://quay.io/biocontainers/omark:0.4.1--pyh7e72e81_0',
     'tetools_image':   'docker://dfam/tetools:2.01',
-    'varus_image':     'docker://gaiusaugustus/pyvarus:v2.1.3',
+    'varus_image':     'docker://gaiusaugustus/pyvarus:v2.2.1',
     'trnascan_image': 'docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0',
     'feelnc_image': 'docker://quay.io/biocontainers/feelnc:0.2--pl526_0',
     'infernal_image': 'docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2',
@@ -406,8 +407,8 @@ if config['masking_tool'] not in ('repeatmasker', 'red'):
     )
 
 # Aligner for FASTQ and SRA short reads (#115). hisat2 (default) or rustar
-# (Rust reimplementation of STAR, always two-pass). VARUS runs align with
-# pyVARUS's own HISAT2 and are not affected.
+# (Rust reimplementation of STAR, always two-pass). pyVARUS (>= 2.2.0)
+# aligns its batches with the same aligner.
 config['rnaseq_aligner'] = config_parser.get(
     'PARAMS', 'rnaseq_aligner', fallback='hisat2'
 ).strip().lower() or 'hisat2'
@@ -415,6 +416,30 @@ if config['rnaseq_aligner'] not in ('hisat2', 'rustar'):
     raise ValueError(
         f"rnaseq_aligner must be 'hisat2' or 'rustar', got '{config['rnaseq_aligner']}'"
     )
+
+# Shortest intron, for species with introns shorter than 39 bp (ciliates).
+# Empty (default): the minimum of each tool as before (bam2hints 32,
+# AUGUSTUS 39 for hints and 42 in its intron model, aligners 20 or 21).
+# Set to N: intron hints from N bp (bam2hints, also inside GeneMark-ETP),
+# AUGUSTUS min_intron_len N and splice-site windows that admit N bp introns
+# (scripts/short_intron_params.py), rustar and pyVARUS align gaps from N bp
+# as introns. 15 to 38; below 20 only with rnaseq_aligner = rustar when
+# BRAKER4 aligns short reads (checked once the data types are known).
+_min_intron_len = config_parser.get('PARAMS', 'min_intron_len', fallback='').strip()
+if _min_intron_len == '':
+    config['min_intron_len'] = None
+else:
+    try:
+        config['min_intron_len'] = int(_min_intron_len)
+    except ValueError:
+        raise ValueError(
+            f"min_intron_len must be an integer from 15 to 38 or empty, got '{_min_intron_len}'"
+        )
+    if not 15 <= config['min_intron_len'] <= 38:
+        raise ValueError(
+            f"min_intron_len must be from 15 to 38 (or empty: introns from 39 bp, the "
+            f"default), got {config['min_intron_len']}"
+        )
 
 config['use_minisplice'] = config_parser.getboolean(
     'PARAMS', 'use_minisplice', fallback=False
@@ -608,6 +633,22 @@ for sample in SAMPLES:
     if types.get('has_reference_gtf'):
         GLOBAL_DATA_TYPES['has_reference_gtf'] = True
 
+# min_intron_len below 20: HISAT2 cannot align such introns (it refuses
+# --min-intronlen below 20), so the reads BRAKER4 or pyVARUS align must go
+# through rustar. Pre-aligned BAM files are taken as they are.
+if config['min_intron_len'] is not None and config['min_intron_len'] < 20:
+    if config['rnaseq_aligner'] != 'rustar' and (
+            GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']
+            or GLOBAL_DATA_TYPES['has_varus']):
+        raise ValueError(
+            f"min_intron_len = {config['min_intron_len']} needs rnaseq_aligner = rustar: "
+            "HISAT2 does not align introns shorter than 20 bp. Set rnaseq_aligner = rustar, "
+            "or min_intron_len to 20 or more, or give pre-aligned BAM files."
+        )
+    print(f"NOTE: min_intron_len = {config['min_intron_len']}: GeneMark (ES, ET, EP, ETP) "
+          "does not predict introns shorter than 20 bp. Shorter introns reach AUGUSTUS "
+          "through the RNA-Seq hints only, and its training genes come from GeneMark.")
+
 # Print what will be included
 # Compute per-sample modes for accurate reporting
 _MODES = {get_braker_mode(s) for s in SAMPLES}
@@ -622,6 +663,8 @@ if GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']:
         print("  ✓ HISAT2 alignment")
 if GLOBAL_DATA_TYPES['needs_bam_sorting']:
     print("  ✓ BAM sorting and validation")
+if config['min_intron_len'] is not None:
+    print(f"  ✓ short introns from {config['min_intron_len']} bp (min_intron_len)")
 if 'et' in _MODES:
     print("  ✓ RNA-Seq hints generation (bam2hints)")
     print("  ✓ GeneMark-ET training")

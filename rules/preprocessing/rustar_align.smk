@@ -10,7 +10,12 @@ with the XS strand tag on spliced reads (--outSAMstrandField intronMotif,
 needed by bam2hints and by StringTie in GeneMark-ETP), and SAMtools indexes
 it.
 
-VARUS runs are not affected: pyVARUS aligns with its own HISAT2.
+With [PARAMS] min_intron_len below 21 (rustar's default --alignIntronMin),
+--alignIntronMin is set to it, so that shorter gaps are aligned as introns
+and not as deletions.
+
+pyVARUS samples (run_varus.smk) are aligned by pyVARUS with the same
+aligner.
 
 Input:
     - Genome FASTA (masked)
@@ -162,6 +167,10 @@ rule rustar_align:
         reads=_rustar_local_reads,
         index_dir=lambda wildcards: f"output/{wildcards.sample}/rustar/index",
         sort_ram=_rustar_sort_ram,
+        # [PARAMS] min_intron_len below rustar's default of 21
+        intron_min=lambda wildcards: (f"--alignIntronMin {config['min_intron_len']}"
+                                      if config.get("min_intron_len") and config["min_intron_len"] < 21
+                                      else ""),
         tmp_root=TMP_ROOT
     threads: int(config['slurm_args']['cpus_per_task'])
     resources:
@@ -216,7 +225,7 @@ rule rustar_align:
             --readFilesIn "${{READS[@]}}" \
             --twopassMode Basic \
             --outSAMtype BAM SortedByCoordinate \
-            --outSAMstrandField intronMotif \
+            --outSAMstrandField intronMotif {params.intron_min} \
             --outBAMcompression 6 \
             --limitBAMsortRAM {params.sort_ram} \
             --outFileNamePrefix "$RUSTAR_TMP/" \
