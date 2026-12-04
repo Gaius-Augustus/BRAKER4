@@ -70,12 +70,13 @@ def env(tmp_path):
 
 
 def run(env, species, libs=(), max_batches="1000", use_logan="0",
-        extra_env=None, scratch=False):
+        extra_env=None, scratch=False, aligner="hisat2", min_intron_len=""):
     work = env["work"]
     e = dict(env["env"], **(extra_env or {}))
     varus_dir = (work / ("scratch" if scratch else "out/varus"))
     cmd = ["bash", WRAPPER, str(varus_dir), "genome.fa", species, "2",
-           "out/varus/varus.sorted.bam", "log.txt", use_logan, max_batches, *libs]
+           "out/varus/varus.sorted.bam", "log.txt", use_logan, max_batches,
+           aligner, min_intron_len, *libs]
     p = subprocess.run(cmd, cwd=work, env=e, capture_output=True, text=True)
     calls = env["fake"] / "calls.txt"
     lines = calls.read_text().splitlines() if calls.exists() else []
@@ -238,3 +239,62 @@ def test_missing_bam_after_successful_run_fails(env):
     assert p.returncode != 0
     assert "no usable alignments" in log
     assert not any(l.startswith("samtools sort") for l in lines)
+
+
+# ------------------------------------------------- aligner and short introns
+
+FAKE_RUSTAR = r"""#!/bin/bash
+echo "rustar-aligner 0.2.0"
+echo "32fbbc1 - linux/x86-64 (baseline) - built 2026-12-02T15:00:01Z"
+"""
+
+
+def varus_index_line(lines):
+    return [l for l in lines if l.startswith("varus index ")][0]
+
+
+@pytest.mark.parametrize("aligner", ["hisat2", ""])
+def test_default_aligner_call_unchanged(env, aligner):
+    p, lines, log = run(env, "", ["a_R1.fastq.gz,a_R2.fastq.gz"], aligner=aligner)
+    assert p.returncode == 0, p.stderr + log
+    index_line, run_line = varus_index_line(lines), varus_run_line(lines)
+    w = env["work"]
+    assert "--aligner" not in index_line and "--aligner" not in run_line
+    assert "--min-intron-len" not in run_line
+    assert f"--index {w}/out/varus/genome/hisatidx " in run_line
+    assert "Building HISAT2 index" in log
+    stats = (w / "out" / "varus" / "varus_stats.txt").read_text()
+    assert "Aligner: HISAT2" in stats and "Min intron length" not in stats
+
+
+def test_rustar(env):
+    rustar = env["fake"] / "rustar-aligner"
+    rustar.write_text(FAKE_RUSTAR)
+    rustar.chmod(rustar.stat().st_mode | stat.S_IEXEC)
+    p, lines, log = run(env, "Stentor coeruleus", aligner="rustar", min_intron_len="15")
+    assert p.returncode == 0, p.stderr + log
+    index_line, run_line = varus_index_line(lines), varus_run_line(lines)
+    w = env["work"]
+    assert index_line.endswith("--aligner rustar")
+    assert f"--index {w}/out/varus/genome/rustaridx " in run_line
+    assert "--aligner rustar" in run_line and "--min-intron-len 15" in run_line
+    assert "Building rustar index" in log
+    stats = (w / "out" / "varus" / "varus_stats.txt").read_text()
+    assert "Aligner: rustar-aligner 0.2.0 (32fbbc1)" in stats
+    assert "Min intron length: 15" in stats
+
+
+def test_min_intron_len_with_hisat2(env):
+    p, lines, log = run(env, "", ["a_R1.fastq.gz,a_R2.fastq.gz"], min_intron_len="25")
+    assert p.returncode == 0, p.stderr + log
+    run_line = varus_run_line(lines)
+    assert "--min-intron-len 25" in run_line and "--aligner" not in run_line
+    # the libraries after the two new arguments are still read
+    assert "--fastq" in run_line
+
+
+def test_unknown_aligner_refused(env):
+    p, lines, log = run(env, "", ["a_R1.fastq.gz,a_R2.fastq.gz"], aligner="star")
+    assert p.returncode == 1 and "aligner must be hisat2 or rustar" in p.stderr
+    assert lines == []
+

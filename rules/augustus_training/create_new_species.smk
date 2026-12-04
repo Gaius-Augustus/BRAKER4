@@ -13,6 +13,14 @@ rule create_new_species:
         backup); it is not an AUGUSTUS species.
     new_species.pl is skipped if the species already has a parameters file.
 
+    [PARAMS] min_intron_len = N: a new species gets min_intron_len N and
+    splice-site windows small enough for introns of N bp, and the ranges of
+    these windows in its metapars.cfg are capped so that optimize_augustus.pl
+    keeps them (scripts/short_intron_params.py; the changes are written to
+    output/{sample}/short_introns.tsv for the report). A species that
+    existed before is not changed; a WARNING says when it cannot use introns
+    of N bp.
+
     Input:
         augustus_config: Local copy of AUGUSTUS config directory (dependency)
 
@@ -35,7 +43,8 @@ rule create_new_species:
     params:
         aug_config = augustus_config_path,
         species_name = lambda w: get_species_name(w),
-        translation_table = config.get("translation_table", 1)
+        translation_table = config.get("translation_table", 1),
+        min_intron_len = config.get("min_intron_len") or ""
     container:
         BRAKER3_CONTAINER
     threads: 1
@@ -64,8 +73,10 @@ rule create_new_species:
         test -w "$AUGUSTUS_CONFIG_PATH" && echo "[INFO] Config directory is writable" || echo "[ERROR] Config directory is NOT writable"
 
         # Check if species parameter files already exist
+        SPECIES_EXISTED=0
         if [ -f "$AUGUSTUS_CONFIG_PATH/species/{params.species_name}/{params.species_name}_parameters.cfg" ]; then
             echo "[INFO] Species {params.species_name} already exists with parameter files. Skipping creation."
+            SPECIES_EXISTED=1
         else
             echo "[INFO] Running new_species.pl..."
             # Create new species using new_species.pl
@@ -101,6 +112,28 @@ rule create_new_species:
             fi
             echo "[INFO] Set translation_table {params.translation_table} and stop codon probabilities:"
             grep -E "^(translation_table|/Constant/(amber|ochre|opal)prob)" "$SPECIES_PARAMS"
+        fi
+
+        # Short introns ([PARAMS] min_intron_len): AUGUSTUS ignores intron
+        # hints below min_intron_len (39) and its intron model cannot hold
+        # introns shorter than its splice-site windows (42 bp with the
+        # generic parameters).
+        if [ -n "{params.min_intron_len}" ]; then
+            SPECIES_DIR="$AUGUSTUS_CONFIG_PATH/species/{params.species_name}"
+            if [ "$SPECIES_EXISTED" = "1" ]; then
+                python3 {script_dir}/short_intron_params.py \
+                    --min-intron-len {params.min_intron_len} \
+                    --parameters "$SPECIES_DIR/{params.species_name}_parameters.cfg" \
+                    --check-only
+            else
+                echo "[INFO] Short introns from {params.min_intron_len} bp (min_intron_len):"
+                mkdir -p output/{wildcards.sample}
+                python3 {script_dir}/short_intron_params.py \
+                    --min-intron-len {params.min_intron_len} \
+                    --parameters "$SPECIES_DIR/{params.species_name}_parameters.cfg" \
+                    --metapars "$SPECIES_DIR/{params.species_name}_metapars.cfg" \
+                    --record output/{wildcards.sample}/short_introns.tsv
+            fi
         fi
 
         # Create marker file

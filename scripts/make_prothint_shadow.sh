@@ -16,14 +16,33 @@
 # "negative argument in LOG function" in the masking-penalty step. The
 # copy is made with sed at run time, so no GeneMark code ships with BRAKER4.
 #
-# Usage: make_prothint_shadow.sh <dest_dir> [etp_bin_dir]
+# With --bam2hints-minintronlen N, bam2hints is replaced by a wrapper that
+# calls the original with --minintronlen=N added ([PARAMS] min_intron_len).
+# gmetp.pl runs "$bin/bam2hints --intronsonly" on every RNA-Seq BAM to make
+# the intron hints of GeneMark-ETP, and bam2hints discards alignments with
+# gaps of 15 to 31 bp by default. The wrapper writes one line to stderr
+# (the log of the GeneMark-ETP rule) per call.
+#
+# Usage: make_prothint_shadow.sh [--bam2hints-minintronlen N] <dest_dir> [etp_bin_dir]
 #   etp_bin_dir defaults to the directory of gmetp.pl on PATH, else /opt/ETP/bin.
 # Afterwards use <dest_dir>/gmetp.pl or
 # <dest_dir>/gmes/ProtHint/bin/prothint.py instead of the ones on PATH.
 set -euo pipefail
 
+min_intron_len=""
+if [ "${1:-}" = "--bam2hints-minintronlen" ]; then
+    min_intron_len=${2:-}
+    case "$min_intron_len" in
+        ''|*[!0-9]*)
+            echo "ERROR: --bam2hints-minintronlen needs a number" >&2
+            exit 1
+            ;;
+    esac
+    shift 2
+fi
+
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-    echo "Usage: $0 <dest_dir> [etp_bin_dir]" >&2
+    echo "Usage: $0 [--bam2hints-minintronlen N] <dest_dir> [etp_bin_dir]" >&2
     exit 1
 fi
 
@@ -97,5 +116,22 @@ if [ -f "$src/super.pl" ] && grep -qF "$super_pat" "$src/super.pl"; then
         echo "WARNING: super.pl patch did not apply, using the original" >&2
         rm "$dest/super.pl"
         ln -s "$src/super.pl" "$dest/super.pl"
+    fi
+fi
+
+# bam2hints with --minintronlen (short introns, [PARAMS] min_intron_len)
+if [ -n "$min_intron_len" ]; then
+    if [ ! -x "$src/bam2hints" ]; then
+        echo "WARNING: $src/bam2hints not found; GeneMark-ETP keeps its intron limit of 32 bp" >&2
+    else
+        rm "$dest/bam2hints"
+        cat > "$dest/bam2hints" <<EOF
+#!/usr/bin/env bash
+# BRAKER4: introns from $min_intron_len bp ([PARAMS] min_intron_len)
+echo "[BRAKER4 bam2hints wrapper] $src/bam2hints \$* --minintronlen=$min_intron_len" >&2
+exec "$src/bam2hints" "\$@" --minintronlen=$min_intron_len
+EOF
+        chmod +x "$dest/bam2hints"
+        echo "[INFO] bam2hints in GeneMark-ETP: --minintronlen=$min_intron_len"
     fi
 fi

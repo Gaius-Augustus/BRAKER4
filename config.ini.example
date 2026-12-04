@@ -49,7 +49,7 @@ augustus_config_path = augustus_config
 ;busco_image = docker://ezlabgva/busco:v6.1.0_cv2
 ;omark_image = docker://quay.io/biocontainers/omark:0.4.1--pyh7e72e81_0
 ;tetools_image = docker://dfam/tetools:2.01
-;varus_image = docker://gaiusaugustus/pyvarus:v2.1.3
+;varus_image = docker://gaiusaugustus/pyvarus:v2.2.1
 ;trnascan_image = docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0
 ;feelnc_image = docker://quay.io/biocontainers/feelnc:0.2--pl526_0
 ;infernal_image = docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2
@@ -79,10 +79,16 @@ varus_fastq = 0
 ; Upper bound on the number of batches (50,000 read pairs each) of one pyVARUS
 ; run, for SRA and local sampling (default 1000, at most 50 million read pairs).
 varus_max_batches = 1000
-; Aligner for FASTQ libraries and SRA runs: "hisat2" (default) or "rustar"
-; (Rust reimplementation of STAR, two-pass mode). rustar is slower than HISAT2
-; and needs about 10 bytes of RAM per genome base. No effect on VARUS runs.
+; Aligner for FASTQ libraries, SRA runs and pyVARUS: "hisat2" (default) or
+; "rustar" (Rust reimplementation of STAR, two-pass mode). rustar is slower
+; than HISAT2 and needs about 10 bytes of RAM per genome base (pyVARUS with
+; rustar: about 30).
 rnaseq_aligner = hisat2
+; Species with introns shorter than 39 bp (ciliates): shortest intron, 15 to
+; 38. Changes the RNA-Seq intron hints, the AUGUSTUS species and the aligners
+; (README, min_intron_len). Below 20 only with rnaseq_aligner = rustar or
+; with BAM files. Empty (default): as before.
+; min_intron_len = 20
 ; Set to 1 to skip AUGUSTUS parameter optimization (saves time on large genomes).
 skip_optimize_augustus = 0
 ; Set to 1 to disable single-exon training-gene downsampling.

@@ -429,6 +429,35 @@ def generate_methods_text(workdir, mode, mode_note=""):
             "using filterIntronsFindStrand.pl based on canonical splice site dinucleotides."
         )
 
+    # --- Short introns ([PARAMS] min_intron_len) ---
+    # output/<sample>/short_introns.tsv: parameter, old and new value, written
+    # by create_new_species (scripts/short_intron_params.py)
+    short_introns = os.path.join(d, "short_introns.tsv")
+    if os.path.exists(short_introns):
+        changes = {}
+        with open(short_introns) as fh:
+            for line in fh:
+                fields = line.rstrip("\n").split("\t")
+                if len(fields) == 3 and fields[0] != "parameter":
+                    changes[fields[0]] = (fields[1], fields[2])
+        if "min_intron_len" in changes:
+            n = changes["min_intron_len"][1]
+            windows = [f"{k.split('/')[-1]} {old} to {new}"
+                       for k, (old, new) in changes.items()
+                       if k != "min_intron_len" and old != new]
+            text = (
+                f"To allow introns from {n} bp, RNA-Seq intron hints were extracted from "
+                f"{n} bp on (bam2hints --minintronlen={n})"
+            )
+            if windows:
+                text += (f", the AUGUSTUS parameter min_intron_len was set to {n}, and the "
+                         "splice-site windows of the new AUGUSTUS species were reduced so that "
+                         "its intron model admits introns of that length ("
+                         + ", ".join(windows) + ").")
+            else:
+                text += f", and the AUGUSTUS parameter min_intron_len was set to {n}."
+            parts.append(text)
+
     # --- VARUS ---
     varus_stats = os.path.join(d, "varus", "varus_stats.txt")
     varus_runlist = os.path.join(d, "varus", "varus_runlist.tsv")
@@ -440,10 +469,16 @@ def generate_methods_text(workdir, mode, mode_note=""):
         n_local = int(m_local.group(1)) if m_local else 0
         local_text = (f"**{n_local} local FASTQ "
                       f"{'library' if n_local == 1 else 'libraries'}**")
+        # Aligner of pyVARUS ([PARAMS] rnaseq_aligner, pyVARUS >= 2.2.0)
+        m_aligner = re.search(r"^Aligner:\s*(rustar-aligner.*)$", stats_text, re.M)
+        varus_rustar = m_aligner.group(1).strip() if m_aligner else ""
+        varus_aligner = (f"{varus_rustar} (https://github.com/scverse/rustar-aligner, "
+                         "a reimplementation of STAR, Dobin et al., 2013)"
+                         if varus_rustar else "HISAT2")
         if n_local and "SRA runs in runlist:" not in stats_text:
             varus_text = (
                 f"RNA-Seq reads were sampled from {local_text} using VARUS "
-                "(Stanke et al., 2019) and aligned with HISAT2"
+                f"(Stanke et al., 2019) and aligned with {varus_aligner}"
             )
         elif n_local:
             varus_text = (
@@ -463,6 +498,8 @@ def generate_methods_text(workdir, mode, mode_note=""):
             if m:
                 varus_text += f" yielding **{int(m.group(1)):,} mapped reads**"
         varus_text += "."
+        if varus_rustar and not (n_local and "SRA runs in runlist:" not in stats_text):
+            varus_text += f" VARUS aligned the sampled reads with {varus_aligner}."
         parts.append(varus_text)
 
     # --- SRA download ---

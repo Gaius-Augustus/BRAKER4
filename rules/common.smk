@@ -181,11 +181,12 @@ def mode_fallback_active(sample):
 # Settings that change what GeneMark can do with the evidence of a sample
 _MODE_FINGERPRINT_KEYS = ("fallback_min_introns", "fungus", "min_contig",
                           "gm_max_intergenic", "translation_table",
-                          "varus_fastq", "varus_max_batches", "rnaseq_aligner")
+                          "varus_fastq", "varus_max_batches", "rnaseq_aligner",
+                          "min_intron_len")
 # Settings added after the fingerprint existed: left out of it at their
 # default, so that the fingerprint of an older finished run stays the same.
 _MODE_FINGERPRINT_DEFAULTS = {"varus_fastq": False, "varus_max_batches": 1000,
-                              "rnaseq_aligner": "hisat2"}
+                              "rnaseq_aligner": "hisat2", "min_intron_len": None}
 # samples.csv columns added after the fingerprint existed: left out of it
 # when empty, so that adding the empty column keeps the old fingerprint.
 _MODE_FINGERPRINT_NEW_COLUMNS = ("fastq_single",)
@@ -1088,7 +1089,7 @@ BARRNAP_CONTAINER = config.get("pybarrnap_image", "docker://quay.io/biocontainer
 BUSCO_CONTAINER = config.get("busco_image", "docker://ezlabgva/busco:v6.1.0_cv2")
 OMARK_CONTAINER = config.get("omark_image", "docker://quay.io/biocontainers/omark:0.4.1--pyh7e72e81_0")
 TETOOLS_CONTAINER = config.get("tetools_image", "docker://dfam/tetools:2.01")
-VARUS_CONTAINER = config.get("varus_image", "docker://gaiusaugustus/pyvarus:v2.1.3")
+VARUS_CONTAINER = config.get("varus_image", "docker://gaiusaugustus/pyvarus:v2.2.1")
 TRNASCAN_CONTAINER = config.get("trnascan_image", "docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0")
 FEELNC_CONTAINER = config.get("feelnc_image", "docker://quay.io/biocontainers/feelnc:0.2--pl526_0")
 INFERNAL_CONTAINER = config.get("infernal_image", "docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2")
