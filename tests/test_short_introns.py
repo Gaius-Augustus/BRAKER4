@@ -194,7 +194,44 @@ def test_create_new_species_calls_script():
     text = rule_file("augustus_training", "create_new_species.smk")
     assert 'min_intron_len = config.get("min_intron_len") or ""' in text
     assert "short_intron_params.py" in text and "--check-only" in text
-    assert "--record output/{wildcards.sample}/short_introns.tsv" in text
+    assert '--record "$SHORT_RECORD"' in text
+
+
+def _species_block(tmp_path, n, existed):
+    """Run the short-intron part of create_new_species with bash."""
+    text = rule_file("augustus_training", "create_new_species.smk")
+    block = text[text.index('SPECIES_DIR="$AUGUSTUS_CONFIG_PATH'):text.index("# Create marker file")]
+    for key, value in {"{params.species_name}": "sp", "{params.min_intron_len}": n,
+                       "{wildcards.sample}": "s", "{script_dir}": os.path.abspath(SCRIPTS)}.items():
+        block = block.replace(key, value)
+    env = dict(os.environ, AUGUSTUS_CONFIG_PATH=str(tmp_path / "cfg"),
+               SPECIES_EXISTED="1" if existed else "0")
+    r = subprocess.run(["bash", "-euc", block], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    copy = tmp_path / "output" / "s" / "short_introns.tsv"
+    return copy.read_text() if copy.exists() else None
+
+
+def test_species_record_follows_the_species(tmp_path):
+    species = tmp_path / "cfg" / "species" / "sp"
+    species.mkdir(parents=True)
+    params = species / "sp_parameters.cfg"
+    params.write_text(GENERIC)
+    first = _species_block(tmp_path, "20", existed=False)
+    assert "min_intron_len\t39\t20" in first
+    # cleanup removes output/<sample>/, the species stays: setting changed or removed
+    for n in ("25", ""):
+        (tmp_path / "output" / "s" / "short_introns.tsv").unlink()
+        assert _species_block(tmp_path, n, existed=True) == first
+    # a species created anew without the setting has no record
+    params.write_text(GENERIC)
+    assert _species_block(tmp_path, "", existed=False) is None
+
+
+def test_collect_results_passes_setting():
+    text = rule_file("postprocessing", "collect_results.smk")
+    assert 'min_intron_len=config.get("min_intron_len") or ""' in text
+    assert '--min-intron-len "{params.min_intron_len}"' in text
 
 
 # ------------------------------------------------------------ shadow tree
@@ -363,15 +400,45 @@ def test_report_short_introns(tmp_path):
     (tmp_path / "short_introns.tsv").write_text(
         "parameter\told\tnew\nmin_intron_len\t39\t15\n/Constant/dss_end\t4\t1\n"
         "/Constant/ass_upwindow_size\t30\t8\n/Constant/ass_start\t3\t1\n")
-    t = gr.generate_methods_text(str(tmp_path), "BRAKER1")
+    t = gr.generate_methods_text(str(tmp_path), "BRAKER1", min_intron_len="15")
     assert "introns from 15 bp" in t and "--minintronlen=15" in t
-    assert "min_intron_len was set to 15" in t
+    assert "min_intron_len set to 15" in t
     assert "dss_end 4 to 1, ass_upwindow_size 30 to 8, ass_start 3 to 1" in t
+
+
+def test_report_setting_changed_or_removed(tmp_path):
+    (tmp_path / "short_introns.tsv").write_text("parameter\told\tnew\nmin_intron_len\t39\t20\n")
+    t = gr.generate_methods_text(str(tmp_path), "BRAKER1", min_intron_len="25")
+    assert "--minintronlen=25" in t and "--minintronlen=20" not in t
+    assert "min_intron_len set to 20" in t
+    t = gr.generate_methods_text(str(tmp_path), "BRAKER1")
+    assert "minintronlen" not in t and "min_intron_len set to 20" in t
+
+
+@pytest.mark.parametrize("mode,hints", [
+    ("ET/BRAKER1 (RNA-Seq only)", True), ("ETP/BRAKER3 (RNA-Seq + proteins)", True),
+    ("Dual/BRAKER3 (short-read + IsoSeq + proteins)", True),
+    ("IsoSeq/BRAKER3 (long-read + proteins)", False),
+    ("EP/BRAKER2 (proteins only)", False), ("ES (ab initio)", False)])
+def test_report_hint_sentence_by_mode(tmp_path, mode, hints):
+    t = gr.generate_methods_text(str(tmp_path), mode, min_intron_len="20")
+    assert ("--minintronlen=20" in t) is hints
 
 
 def test_report_without_short_introns(tmp_path):
     t = gr.generate_methods_text(str(tmp_path), "BRAKER1")
-    assert "minintronlen" not in t
+    assert "minintronlen" not in t and "min_intron_len" not in t
+
+
+def test_report_cli_accepts_setting(tmp_path):
+    for value in ("25", ""):
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "generate_report.py"),
+                            "-d", str(tmp_path), "-o", str(tmp_path / "out"), "-s", "s",
+                            "--mode", "et", "--min-intron-len", value],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        html = (tmp_path / "out" / "braker_report.html").read_text()
+        assert ("--minintronlen=25" in html) is (value == "25")
 
 
 def _varus_dir(tmp_path, stats):

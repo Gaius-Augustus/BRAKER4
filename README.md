@@ -1030,7 +1030,7 @@ What is lost without the setting, and what the setting changes:
 | HISAT2 | gaps shorter than 20 bp are aligned as deletions | unchanged; `min_intron_len` below 20 is refused at startup when BRAKER4 or pyVARUS align reads with HISAT2 (use `rnaseq_aligner = rustar`, or give BAM files) |
 | pyVARUS | as HISAT2 or rustar | `varus run --min-intron-len N` |
 
-The changes of the AUGUSTUS parameters are listed in `logs/<sample>/create_new_species/create_new_species.log` and in the methods text of the report. Only a species that BRAKER4 creates is changed. If the species already exists (a run directory used before without the setting), BRAKER4 leaves it as it is and writes a WARNING to that log when it cannot use introns of N bp; start in a new directory then.
+The changes of the AUGUSTUS parameters are listed in `logs/<sample>/create_new_species/create_new_species.log` and in the methods text of the report. The report takes the limit of the RNA-Seq hints from the current setting, and the parameters of the species from the record that is kept in the species directory (`braker4_short_introns.tsv`). Only a species that BRAKER4 creates is changed. If the species already exists (a run directory used before without the setting), BRAKER4 leaves it as it is and writes a WARNING to that log when it cannot use introns of N bp; start in a new directory then.
 
 Effect on two ciliates (2026-12-04; same code and containers, run once without and once with the setting; RNA-Seq BAM files aligned with STAR `--alignIntronMin 10`; scored with gffcompare against the GenBank annotations):
 
