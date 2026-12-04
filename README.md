@@ -470,8 +470,9 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 | `ena_locus_tag_prefix` | no | Turns on the ENA GFF3 export (see [ENA export](#ena-gff3-export-for-decoupled-annotation-submission)). The locus_tag prefix registered with ENA: 3-12 upper-case letters or digits, starting with a letter. |
 | `ena_taxid` | no | NCBI taxonomy ID of the species, written as `##species` in the ENA GFF3. |
 | `ena_seqid_map` | no | Tab-separated file without header: BRAKER sequence name, tab, ENA sequence name or accession. Needed when the assembly was submitted to ENA under other names, or when a sequence name contains a `.` that is not a version suffix. BRAKER sequence names are the first word of the FASTA headers. |
+| `ena_assembly_report` | no | NCBI assembly report of the assembly submitted to ENA (`GCA_*_assembly_report.txt`, from the NCBI Assembly FTP directory). Sequences are written under their GenBank accessions (unless `ena_seqid_map` names them), every annotated sequence must be in the assembly under one of its names, and its length must equal the registered length. The GCA accession goes into `braker.ena.report.txt`. |
 
-The three `ena_*` columns and `fastq_single` are optional and can be appended after `reference_gtf` in the header.
+The four `ena_*` columns and `fastq_single` are optional and can be appended after `reference_gtf` in the header.
 
 **Mode auto-detection logic:**
 
@@ -1490,12 +1491,15 @@ The export:
 -   drops `start_codon`, `stop_codon` and `intron` rows, and includes the stop codon in the CDS;
 -   marks models without a start or stop codon in the genome as `partial`;
 -   names tRNAs `tRNA-Xxx` and leaves out features ENA rejects: tRNAs outside 50-150 bp, tRNAs inside a CDS, and rRNAs overlapping a CDS or another rRNA on the same strand. They are listed in `braker.ena.report.txt`.
+-   with `ena_assembly_report`, writes each sequence under its GenBank accession and stops if a sequence with features is missing from the assembly or differs in length from it (the annotation must be made on the submitted sequences);
+-   stops on coordinates below 1 and on features whose parent is on another sequence; turns round start > end and joins a value cut at an unencoded `;` back together, and counts both in the report;
+-   keeps `pseudo=true` from the input (and gene type `pseudogene`): such a CDS is written as `pseudo`, without `product` and `transl_table`.
 
 Submission is done by you:
 
 1. Register the locus_tag prefix with ENA.
 2. Submit the assembly first (Webin-CLI `-context genome`); the annotation refers to its sequences.
-3. Write a manifest with `ANALYSIS_TYPE DECOUPLED_ANNOTATION`, `PRIMARY_ID` set to the assembly's GCA accession, and `GFF3` set to `braker.ena.gff3`.
+3. Write a manifest with `ANALYSIS_TYPE DECOUPLED_ANNOTATION`, `PRIMARY_ID` set to the assembly's GCA accession (the `assembly_accession` line of `braker.ena.report.txt` when `ena_assembly_report` is set), and `GFF3` set to `braker.ena.gff3`.
 4. Run `webin-cli -context annotation` with `-validate` first, then with `-submit`.
 
 Format details: https://ena-docs.readthedocs.io/en/latest/submit/gff3.html
