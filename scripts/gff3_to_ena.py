@@ -6,13 +6,17 @@ annotation, ANALYSIS_TYPE DECOUPLED_ANNOTATION).
 Format: https://ena-docs.readthedocs.io/en/latest/submit/gff3.html
 Rules followed here are the ones ENA's validator gff3tools
 (https://github.com/enasequence/gff3tools) enforces, as of its main branch
-of 2026-11-16:
+of 2026-12-03 (commit ad73ea2, version 6.0.0 and later). Output of the ES
+test scenario and a synthetic set of partial models on both strands pass
+gff3tools validation at ad73ea2 and at 5.5.1 (the version in Webin-CLI
+11.0.0) without errors; 5.5.1 adds partial markers of its own on minus-strand
+partial CDS, because it still reads partial in genomic orientation:
 
   * ##gff-version 3, optional ##species with the NCBI taxonomy URI, and one
     ##sequence-region before the features of each sequence.
   * Every attribute except ID, Parent and partial becomes an INSDC qualifier,
     so only INSDC qualifiers are written: locus_tag, product, transl_table,
-    codon_start, inference, partial, pseudo, note, Dbxref.
+    codon_start, inference, experiment, partial, pseudo, note, Dbxref.
   * Feature types must map to an INSDC feature: start_codon, stop_codon and
     intron rows are dropped; RNA types are kept (they map to ncRNA with an
     ncRNA_class, or to tRNA, rRNA).
@@ -23,15 +27,29 @@ of 2026-11-16:
     which is what the INSDC translation reads.
   * locus_tag: PREFIX_number, PREFIX 3-12 upper-case letters/digits starting
     with a letter (registered with ENA), on the gene and all its features.
+    Numbers in genome order from --locus-tag-start in steps of
+    --locus-tag-step (default 10, 20, 30, ...), zero-padded to
+    --locus-tag-digits (default as many as needed, at least 6).
   * partial: a model without start codon (or that does not start with one) is
-    5' partial, one without in-frame stop codon is 3' partial. gff3tools reads
-    partial in genomic orientation (start = lower coordinate, end = upper
-    coordinate, also on the minus strand: GFF3Feature.isFivePrimePartial and
-    the complement test fixtures), so that is what is written. The partial
-    attribute goes on the terminal row(s) of the CDS, and on mRNA, exon and
-    gene where they end at the same coordinate.
-  * Complete CDS shorter than 25 aa are rejected without evidence, so every
-    CDS carries inference="ab initio prediction:<program>[:<version>]".
+    5' partial, one without in-frame stop codon is 3' partial. Written in
+    biological orientation, as the ENA GFF3 page specifies: start = 5' end,
+    end = 3' end, so on the minus strand partial=start marks the upper
+    coordinate (gff3tools >= 6.0.0, commit acd217b of 2026-11-30;
+    gff3tools 5.x, bundled with Webin-CLI 11.0.0, read it in genomic
+    orientation). The partial attribute goes on the terminal row(s) of the
+    CDS, and on mRNA, exon and gene where they end at the same coordinate.
+  * Complete CDS shorter than 25 aa are rejected without evidence
+    (/inference or /experiment, gff3tools LengthValidation.CDS_LENGTH). Every
+    CDS carries inference="ab initio prediction:<program>[:<version>]", but a
+    short complete CDS is kept only if its transcript has hint support in
+    --gene-support (at least one intron or exon supported) or the input CDS
+    carries its own inference or experiment; otherwise the transcript is left
+    out (and the gene, if none is left) and reported.
+  * GFF3 files not written by BRAKER: product and note of the input CDS
+    (product also from the mRNA) are kept, "hypothetical protein" is used only
+    without one; inference and experiment of the input CDS are kept; with
+    source column '.' the program for /inference comes from
+    --inference-program.
   * A CDS with an internal stop codon is written as pseudo (what ENA's own
     translation fix would do) and reported.
   * tRNA: product tRNA-Xxx; complete tRNAs must be 50-150 bp (summed exons),
@@ -39,14 +57,33 @@ of 2026-11-16:
     another rRNA on the same strand. Features breaking these rules are left
     out and reported.
 
+  * pseudo=true on a gene, mRNA or CDS of the input (or gene type
+    pseudogene) is kept: the CDS is written as pseudo, without product and
+    transl_table.
+
 The genome FASTA gives the sequence lengths for ##sequence-region and the
 codons for the start/stop/frame checks. Sequences are read one at a time, so
 memory stays at about one chromosome.
 
+With --assembly-report (the NCBI assembly report of the submitted assembly)
+every sequence with features must be in the assembly under one of its names
+(Sequence-Name, GenBank-Accn, RefSeq-Accn, UCSC-style-name), is written under
+its GenBank accession unless --seqid-map names it, and must have the length
+registered there. The GCA accession goes to the report, for PRIMARY_ID in the
+manifest.
+
+Input checks: start/end must be integers and start >= 1; start > end is
+turned round, and an unencoded ';' inside an attribute value is joined back to
+the value; both are counted in the report. Children of a transcript must be on
+its sequence.
+
 Usage:
     gff3_to_ena.py --gff3 braker.gff3 --genome genome.fa \\
-        --locus-tag-prefix BRAKR --taxid 4932 --translation-table 1 \\
-        [--seqid-map seqids.tsv] [--software-versions software_versions.tsv] \\
+        --locus-tag-prefix BRAKR [--locus-tag-start 10] [--locus-tag-step 10] \\
+        [--locus-tag-digits 6] --taxid 4932 --translation-table 1 \\
+        [--seqid-map seqids.tsv] [--assembly-report GCA_x_assembly_report.txt] \\
+        [--gene-support gene_support.tsv] [--inference-program PROGRAM[:VERSION]] \\
+        [--software-versions software_versions.tsv] \\
         -o braker.ena.gff3 [--id-map braker.ena.ids.tsv] [--report report.txt]
 """
 
@@ -93,6 +130,8 @@ STANDALONE_TYPES = {"riboswitch": "riboswitch",
 # Mature miRNAs are about 22 nt; Rfam miRNA families model the hairpin.
 MATURE_MIRNA_MAX_LEN = 30
 TRNA_MIN_LEN, TRNA_MAX_LEN = 50, 150
+# gff3tools CDS_LENGTH: complete CDS below 25 aa need /inference or /experiment
+COMPLETE_CDS_MIN_AA = 25
 
 AMINO_ACIDS = {
     "Ala": "Ala", "Arg": "Arg", "Asn": "Asn", "Asp": "Asp", "Cys": "Cys",
@@ -130,19 +169,37 @@ def decode(value):
 
 class Feature:
     __slots__ = ("seqid", "source", "type", "start", "end", "score", "strand",
-                 "phase", "attrs", "line")
+                 "phase", "attrs", "line", "swapped", "fragments")
 
     def __init__(self, cols, line):
         self.seqid, self.source, self.type = cols[0], cols[1], cols[2]
-        self.start, self.end = int(cols[3]), int(cols[4])
-        if self.start > self.end:
+        try:
+            self.start, self.end = int(cols[3]), int(cols[4])
+        except ValueError:
+            raise ConversionError(f"line {line}: start/end '{cols[3]}'/'{cols[4]}' "
+                                  f"are not integers")
+        # GFF3 needs start <= end; written swapped by some tools, so the
+        # coordinates are turned round and counted in the report.
+        self.swapped = self.start > self.end
+        if self.swapped:
             self.start, self.end = self.end, self.start
+        if self.start < 1:
+            raise ConversionError(f"line {line}: start {self.start} is below 1")
         self.score, self.strand, self.phase = cols[5], cols[6], cols[7]
         self.attrs = {}
+        # A part without '=' is the rest of the previous value, cut off at an
+        # unencoded ';' (e.g. Note=catalytic domain (part); domain X).
+        self.fragments = 0
+        last = None
         for part in cols[8].strip().strip(";").split(";"):
             if "=" in part:
                 key, value = part.split("=", 1)
-                self.attrs[key.strip()] = decode(value.strip())
+                last = key.strip()
+                self.attrs[last] = decode(value.strip())
+            elif part.strip():
+                self.fragments += 1
+                if last:
+                    self.attrs[last] += ";" + decode(part.rstrip())
         self.line = line
 
     @property
@@ -200,6 +257,88 @@ def read_seqid_map(path):
                 raise ConversionError(f"{path}:{n}: expected <seqid>TAB<ENA seqid>")
             mapping[cols[0]] = cols[1]
     return mapping
+
+
+class AssemblyReport:
+    """NCBI assembly report (GCA_*_assembly_report.txt), the sequences of the
+    assembly as registered in INSDC. Columns: Sequence-Name, Sequence-Role,
+    Assigned-Molecule, Assigned-Molecule-Location/Type, GenBank-Accn,
+    Relationship, RefSeq-Accn, Assembly-Unit, Sequence-Length,
+    UCSC-style-name. A sequence is found by any of its names."""
+
+    def __init__(self, path):
+        self.path = path
+        self.accession = ""
+        self.rows = []
+        self.by_name = {}
+        ambiguous = set()
+        opener = open
+        if path.endswith(".gz"):
+            import gzip
+            opener = gzip.open
+        with opener(path, "rt") as fh:
+            for n, line in enumerate(fh, 1):
+                line = line.rstrip("\r\n")
+                if line.startswith("#"):
+                    m = re.match(r"#\s*(?:GenBank assembly accession|Assembly accession)"
+                                 r":\s*(GCA_\d+\.\d+)", line)
+                    if m and not self.accession:
+                        self.accession = m.group(1)
+                    continue
+                if not line.strip():
+                    continue
+                cols = line.split("\t")
+                if len(cols) < 9:
+                    raise ConversionError(f"{path}:{n}: expected the 10 columns of an "
+                                          f"NCBI assembly report, got {len(cols)}")
+                try:
+                    length = int(cols[8])
+                except ValueError:
+                    raise ConversionError(f"{path}:{n}: Sequence-Length '{cols[8]}' "
+                                          f"is not a number")
+                genbank = cols[4] if cols[4] not in ("na", "") else ""
+                row = {"name": cols[0], "genbank": genbank, "length": length}
+                self.rows.append(row)
+                names = {cols[0], cols[4], cols[6]} | ({cols[9]} if len(cols) > 9 else set())
+                for name in names - {"na", ""}:
+                    if name in self.by_name and self.by_name[name] is not row:
+                        ambiguous.add(name)
+                    self.by_name[name] = row
+        for name in ambiguous:
+            del self.by_name[name]
+        if not self.rows:
+            raise ConversionError(f"{path}: no sequences; is this an NCBI assembly report?")
+        if not self.accession:
+            raise ConversionError(f"{path}: no '# GenBank assembly accession: GCA_...' "
+                                  f"line; is this an NCBI assembly report?")
+
+    def find(self, *names):
+        for name in names:
+            if name and name in self.by_name:
+                return self.by_name[name]
+        return None
+
+
+def read_gene_support(path):
+    """Transcript IDs with at least one intron or exon supported by hints, from
+    gene_support.tsv (scripts/gene_support_summary.py)."""
+    supported = set()
+    with open(path) as fh:
+        header = None
+        for n, line in enumerate(fh, 1):
+            if line.startswith("#") or not line.strip():
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if header is None:
+                header = {name: i for i, name in enumerate(cols)}
+                missing = {"transcript_id", "introns_sup_any", "exons_sup_any"} - set(header)
+                if missing:
+                    raise ConversionError(f"{path}: no column(s) {', '.join(sorted(missing))}")
+                continue
+            values = [cols[header[c]] for c in ("introns_sup_any", "exons_sup_any")]
+            if any(v.isdigit() and int(v) > 0 for v in values):
+                supported.add(cols[header["transcript_id"]])
+    return supported
 
 
 def read_inference(path):
@@ -312,6 +451,7 @@ class Report:
         self.counts = Counter()
         self.dropped_types = Counter()
         self.messages = []
+        self.info = {}           # key -> text, written first
 
     def note(self, msg):
         self.messages.append(msg)
@@ -355,8 +495,13 @@ class Gene:
         return max(f.end for group in self.children for f in group)
 
 
-def program_inference(source, programs):
-    """INSDC /inference for a gene model predicted by `source`."""
+def program_inference(source, programs, fallback=""):
+    """INSDC /inference for a gene model predicted by `source`. Without a
+    source (column 2 is '.', GFF3 files not written by BRAKER) the program is
+    `fallback` (--inference-program, PROGRAM[:VERSION]), or none."""
+    if source in ("", "."):
+        fallback = re.sub(r"\s+", "_", fallback.strip())
+        return "ab initio prediction" + (f":{fallback}" if fallback else "")
     if "augustus" in source.lower():
         name = "AUGUSTUS"
     elif source.lower() == "gmst":
@@ -371,8 +516,13 @@ def program_inference(source, programs):
     return f"ab initio prediction:{name}" + (f":{version}" if version else "")
 
 
-def build_coding_transcript(tx, kids, seq, code, programs, report):
-    """Return the output features of one protein-coding transcript, or None."""
+def build_coding_transcript(tx, kids, seq, code, programs, report, gene_pseudo=False,
+                            supported=frozenset(), inference_program=""):
+    """Return the output features of one protein-coding transcript, or None.
+    gene_pseudo: the gene is a pseudogene in the input. supported: IDs of
+    transcripts with hint support (a short complete CDS needs it, unless the
+    input CDS carries inference or experiment). inference_program: program
+    for /inference when the source column is '.'."""
     strand = tx.strand
     if strand not in "+-":
         report.note(f"{tx.id}: strand '{strand}' is not + or -, transcript left out")
@@ -431,13 +581,39 @@ def build_coding_transcript(tx, kids, seq, code, programs, report):
                     f"in-frame stop codon of table {code.table}; written 3' partial")
     protein = code.translate(coding[:whole])
     body = protein[:-1] if three_complete else protein
-    pseudo = "*" in body
-    if pseudo:
+    internal_stop = "*" in body
+    if internal_stop:
         report.note(f"{tx.id}: internal stop codon at amino acid "
                     f"{body.index('*') + 1}; CDS written as pseudo")
         report.counts["pseudo_internal_stop"] += 1
-    if five_complete and three_complete and not pseudo and len(body) < 25:
+    # pseudo in the input: pseudogene gene, or pseudo=true on mRNA or CDS
+    input_pseudo = (gene_pseudo or tx.attrs.get("pseudo") == "true"
+                    or any(k.attrs.get("pseudo") == "true" for k in cds_in))
+    if input_pseudo and not internal_stop:
+        report.counts["pseudo_from_input"] += 1
+    pseudo = internal_stop or input_pseudo
+    # Annotation from the input (GFF3 files not written by BRAKER): product and
+    # note on the CDS (or product on the mRNA), inference and experiment.
+    def cds_value(key):
+        return next((k.attrs[key] for k in cds_in if k.attrs.get(key)), "")
+    in_product = cds_value("product") or tx.attrs.get("product", "")
+    in_notes = []
+    for k in cds_in:
+        for key in ("note", "Note"):
+            if k.attrs.get(key) and k.attrs[key] not in in_notes:
+                in_notes.append(k.attrs[key])
+    in_inference, in_experiment = cds_value("inference"), cds_value("experiment")
+
+    if five_complete and three_complete and not pseudo and len(body) < COMPLETE_CDS_MIN_AA:
         report.counts["complete_cds_lt_25aa"] += 1
+        if in_inference or in_experiment:
+            report.counts["short_cds_kept_with_input_evidence"] += 1
+        elif tx.id not in supported:
+            report.note(f"{tx.id}: complete CDS of {len(body)} aa without hint support "
+                        f"(ENA needs {COMPLETE_CDS_MIN_AA} aa or evidence); left out")
+            report.counts["dropped_short_cds_without_hint_support"] += 1
+            return None
+        report.counts["short_cds_kept_with_hint_support"] += 1
 
     # exons; UTRs never overlap the CDS (stringtie2utr can label a stop codon
     # that is missing from the CDS as 3' UTR)
@@ -473,14 +649,27 @@ def build_coding_transcript(tx, kids, seq, code, programs, report):
     cds_f = OutFeature("CDS", src, strand, cds, fid=f"cds-{tx.id}", parent=tx.id)
     bio_phases = phases(bio, phase0)
     cds_f.row_phases = bio_phases if strand == "+" else bio_phases[::-1]
-    cds_f.attrs["product"] = "hypothetical protein"
-    cds_f.attrs["inference"] = program_inference(src, programs)
+    if in_product:
+        report.counts["product_from_input"] += 1
+    cds_f.attrs["product"] = in_product or "hypothetical protein"
+    if in_inference:
+        cds_f.attrs["inference"] = in_inference
+    else:
+        if src in ("", "."):
+            report.counts["inference_without_source_column"] += 1
+        cds_f.attrs["inference"] = program_inference(src, programs, inference_program)
+    if in_experiment:
+        cds_f.attrs["experiment"] = in_experiment
+    notes = list(in_notes)
     if pseudo:
         cds_f.attrs.pop("product")
         cds_f.attrs["pseudo"] = "true"
-        cds_f.attrs["note"] = "internal stop codon"
+        if internal_stop:
+            notes.append("internal stop codon")
     else:
         cds_f.attrs["transl_table"] = str(code.table)
+    if notes:
+        cds_f.attrs["note"] = "; ".join(notes)
     if phase0:
         cds_f.attrs["codon_start"] = str(phase0 + 1)
     feats.append(cds_f)
@@ -599,8 +788,21 @@ def convert(args):
             f"letters or digits, starting with a letter (e.g. BRAKR)")
     programs = read_inference(args.software_versions)
     seqid_map = read_seqid_map(args.seqid_map) if args.seqid_map else {}
+    assembly = AssemblyReport(args.assembly_report) if args.assembly_report else None
+    # without gene_support.tsv no short complete CDS has evidence
+    supported = read_gene_support(args.gene_support) if args.gene_support else frozenset()
+    if assembly:
+        report.info["assembly_accession"] = assembly.accession
 
     features = read_gff3(args.gff3)
+    for f in features:
+        if f.swapped:
+            report.counts["input_start_after_end_swapped"] += 1
+        if f.fragments:
+            report.counts["input_attribute_unencoded_semicolon"] += 1
+            if report.counts["input_attribute_unencoded_semicolon"] <= 10:
+                report.note(f"input line {f.line}: unencoded ';' in an attribute "
+                            f"value; the part after it was joined to the value")
     by_id, children, roots = index_features(features)
 
     # transcripts of each gene; orphan transcripts get a gene
@@ -661,13 +863,17 @@ def convert(args):
             if tx.seqid != seqid:
                 raise ConversionError(f"{tx.id}: on {tx.seqid}, its gene on {seqid}")
             kids = children.get(tx.id, [])
+            for k in kids:
+                if k.seqid != tx.seqid:
+                    raise ConversionError(f"line {k.line}: {k.type} on {k.seqid}, "
+                                          f"its parent {tx.id} on {tx.seqid}")
             has_cds = any(k.type == "CDS" for k in kids)
             if tx.type in TRANSCRIPT_TYPES and has_cds:
                 if g.kind == "rna":
                     report.note(f"{tx.id}: coding transcript in an RNA gene, left out")
                     continue
                 g.kind = "coding"
-                g.children.append(("coding", tx, kids))
+                g.children.append(("coding", tx, kids, gene_pseudo))
             else:
                 rna, pseudo = build_rna_transcript(tx, kids, report)
                 if rna is None:
@@ -686,19 +892,36 @@ def convert(args):
         if g.id is None:
             g.id = unique_id(f"gene-{txs[0].id}")
         g.pseudo_rna = g.kind == "rna" and all(pseudo_flags) and bool(pseudo_flags)
+        g.pseudo_coding = g.kind == "coding" and gene_pseudo
         if g.kind == "rna" and gene_pseudo:
             for group in g.children:
                 group[0].attrs["pseudo"] = "true"
                 group[0].attrs.pop("product", None)
         genes_by_seq[seqid].append(g)
 
-    # ENA sequence names, checked before the genome is read
+    # ENA sequence names, checked before the genome is read. With an assembly
+    # report the name is the sequence's GenBank accession (unless the seqid
+    # map names it), and its registered length is checked below.
     ena_names = {}
+    registered = {}
     for seqid in seqids_with_features:
         name = seqid_map.get(seqid, seqid) if seqid_map else seqid
         if seqid_map and seqid not in seqid_map:
             raise ConversionError(f"sequence {seqid} has features but is not in "
                                   f"the seqid map {args.seqid_map}")
+        if assembly:
+            row = assembly.find(name, seqid)
+            if row is None:
+                raise ConversionError(
+                    f"sequence {seqid} has features but is not in assembly "
+                    f"{assembly.accession} ({args.assembly_report}), under this or "
+                    f"any other name; was the genome changed after submission?")
+            if not row["genbank"]:
+                raise ConversionError(f"sequence {seqid} ({row['name']}) has no GenBank "
+                                      f"accession in {args.assembly_report}")
+            if not seqid_map:
+                name = row["genbank"]
+            registered[seqid] = row
         if not ENA_SEQID_RE.match(name):
             raise ConversionError(
                 f"sequence name '{name}' cannot be read by ENA (only letters, digits "
@@ -714,10 +937,22 @@ def convert(args):
     needed = set(genes_by_seq)
     for seqid, seq in read_fasta(args.genome):
         if seqid not in needed:
+            if assembly and assembly.find(seqid_map.get(seqid), seqid) is None:
+                report.counts["genome_sequences_without_features_not_in_assembly"] += 1
             continue
         seq_lengths[seqid] = len(seq)
+        if seqid in registered and registered[seqid]["length"] != len(seq):
+            row = registered[seqid]
+            raise ConversionError(
+                f"sequence {seqid} is {len(seq)} bp in the genome, but "
+                f"{row['genbank']} is {row['length']} bp in assembly "
+                f"{assembly.accession}; the annotation must be made on the "
+                f"submitted sequences")
+        if seqid in registered:
+            report.counts["sequences_length_checked_against_assembly"] += 1
         out_blocks[seqid] = finish_sequence(seqid, seq, genes_by_seq[seqid],
-                                            code, programs, report)
+                                            code, programs, report, supported,
+                                            args.inference_program)
         needed.discard(seqid)
     if needed:
         raise ConversionError("sequences with features missing from the genome: "
@@ -736,15 +971,21 @@ def convert(args):
     # locus tags in output order
     order = [s for s in seqids_with_features if out_blocks.get(s)]
     n_genes = sum(1 for s in order for g in out_blocks[s] if g.kind != "standalone")
-    width = max(6, len(str(n_genes * 10)))
-    counter = 0
+    start, step = args.locus_tag_start, args.locus_tag_step
+    last = start + step * max(n_genes - 1, 0)
+    width = args.locus_tag_digits or max(6, len(str(last)))
+    if len(str(last)) > width:
+        raise ConversionError(
+            f"{n_genes} genes need locus_tag numbers up to {last}, which do not fit "
+            f"into {width} digits; raise --locus-tag-digits or lower the step")
+    number = start - step
     id_map = []
     for s in order:
         for g in out_blocks[s]:
             if g.kind == "standalone":
                 continue
-            counter += 10
-            tag = f"{prefix}_{counter:0{width}d}"
+            number += step
+            tag = f"{prefix}_{number:0{width}d}"
             for group in [[g.gene]] + g.children:
                 for f in group:
                     f.attrs = {"locus_tag": tag, **f.attrs}
@@ -771,20 +1012,25 @@ def convert(args):
     return report
 
 
-def finish_sequence(seqid, seq, genes, code, programs, report):
+def finish_sequence(seqid, seq, genes, code, programs, report, supported=frozenset(),
+                    inference_program=""):
     """Build output features of all genes on one sequence; apply overlap rules."""
     built = []
     for g in genes:
         if g.kind == "coding":
-            groups = []
-            for _, tx, kids in g.children:
-                feats = build_coding_transcript(tx, kids, seq, code, programs, report)
+            groups, kept_tx = [], set()
+            for _, tx, kids, gene_pseudo in g.children:
+                feats = build_coding_transcript(tx, kids, seq, code, programs, report,
+                                                gene_pseudo, supported, inference_program)
                 if feats:
                     groups.append(feats)
+                    kept_tx.add(tx.id)
                     report.counts["mrna"] += 1
             if not groups:
+                report.counts["dropped_gene_no_transcript_left"] += 1
                 continue
             g.children = groups
+            g.braker_ids = [(gid, tid) for gid, tid in g.braker_ids if tid in kept_tx]
         for group in g.children:
             for f in group:
                 if f.end > len(seq):
@@ -798,7 +1044,7 @@ def finish_sequence(seqid, seq, genes, code, programs, report):
                 t.parent = g.id
                 gene.partial_lo |= t.partial_lo and t.start == lo
                 gene.partial_hi |= t.partial_hi and t.end == hi
-            if getattr(g, "pseudo_rna", False):
+            if getattr(g, "pseudo_rna", False) or getattr(g, "pseudo_coding", False):
                 gene.attrs["pseudo"] = "true"
             g.gene = gene
         built.append(g)
@@ -865,13 +1111,16 @@ def write_feature(out, seqid, f):
         base.append(f"{key}=" + ",".join(encode(v) for v in values))
     for i, (s, e) in enumerate(rows):
         attrs = list(base)
+        # biological orientation: on the minus strand the 5' end ("start")
+        # is the upper coordinate
+        lo_value, hi_value = ("end", "start") if f.strand == "-" else ("start", "end")
         partial = []
         if f.partial_lo and i == 0:
-            partial.append("start")
+            partial.append(lo_value)
         if f.partial_hi and i == len(rows) - 1:
-            partial.append("end")
+            partial.append(hi_value)
         if partial:
-            attrs.append("partial=" + ",".join(partial))
+            attrs.append("partial=" + ",".join(sorted(partial, reverse=True)))
         col9 = ";".join(attrs)
         phase = str(f.row_phases[i]) if f.type == "CDS" else "."
         out.write("\t".join([seqid, f.source or ".", f.type, str(s), str(e), ".",
@@ -884,23 +1133,48 @@ def main():
     ap.add_argument("--genome", required=True, help="genome FASTA the annotation refers to")
     ap.add_argument("--locus-tag-prefix", required=True,
                     help="locus_tag prefix registered with ENA")
+    ap.add_argument("--locus-tag-start", type=int, default=10,
+                    help="number of the first locus_tag (default 10)")
+    ap.add_argument("--locus-tag-step", type=int, default=10,
+                    help="step between locus_tag numbers (default 10, leaves room "
+                         "for genes added later)")
+    ap.add_argument("--locus-tag-digits", type=int, default=0,
+                    help="digits of the locus_tag number, zero-padded (default: "
+                         "as many as needed, at least 6)")
     ap.add_argument("--taxid", default="", help="NCBI taxonomy ID for ##species")
     ap.add_argument("--translation-table", type=int, default=1)
     ap.add_argument("--seqid-map", default="",
                     help="TSV: BRAKER sequence name, ENA sequence name/accession")
+    ap.add_argument("--assembly-report", default="",
+                    help="NCBI assembly report (GCA_*_assembly_report.txt) of the "
+                         "submitted assembly: sequences are written under their "
+                         "GenBank accessions (unless --seqid-map names them) and "
+                         "their lengths must match the genome")
+    ap.add_argument("--gene-support", default="",
+                    help="gene_support.tsv (scripts/gene_support_summary.py): a complete "
+                         "CDS below 25 aa is kept only if its transcript has an intron or "
+                         "exon supported by hints; without this file all are left out")
+    ap.add_argument("--inference-program", default="",
+                    help="PROGRAM[:VERSION] for /inference when the GFF3 source column "
+                         "is '.' (files not written by BRAKER); without it such CDS get "
+                         "inference=\"ab initio prediction\"")
     ap.add_argument("--software-versions", default="",
                     help="software_versions.tsv, for program versions in /inference")
     ap.add_argument("-o", "--output", required=True)
     ap.add_argument("--id-map", default="", help="TSV: BRAKER gene/transcript ID -> locus_tag")
     ap.add_argument("--report", default="", help="conversion report (default: stderr)")
     args = ap.parse_args()
+    if args.locus_tag_start < 0 or args.locus_tag_step < 1 or args.locus_tag_digits < 0:
+        sys.exit("ERROR: --locus-tag-start must be >= 0, --locus-tag-step >= 1 "
+                 "and --locus-tag-digits >= 0")
     if args.taxid and not args.taxid.isdigit():
         sys.exit(f"ERROR: --taxid must be a number, got '{args.taxid}'")
     try:
         report = convert(args)
     except ConversionError as e:
         sys.exit(f"ERROR: {e}")
-    lines = [f"{k}\t{v}" for k, v in sorted(report.counts.items())]
+    lines = [f"{k}\t{v}" for k, v in report.info.items()]
+    lines += [f"{k}\t{v}" for k, v in sorted(report.counts.items())]
     lines += [f"dropped feature type\t{t}\t{n}" for t, n in sorted(report.dropped_types.items())]
     lines += report.messages
     text = "\n".join(lines) + "\n"

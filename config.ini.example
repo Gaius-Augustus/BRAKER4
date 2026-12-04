@@ -112,6 +112,14 @@ skip_busco = 0
 run_omark = 0
 ; Genetic code table: 1 = standard, 6 = ciliate (TGA is the only stop codon). Other tables are refused; 6 works in ES/ET/EP mode only.
 translation_table = 1
+; Locus tags in the ENA GFF3 export (samples with ena_locus_tag_prefix in
+; samples.csv): PREFIX_<number>, numbered in genome order from
+; ena_locus_tag_start in steps of ena_locus_tag_step, zero-padded to
+; ena_locus_tag_digits (0 = as many as needed, at least 6). The defaults give
+; PREFIX_000010, PREFIX_000020, ...; start 1, step 1, digits 5 give PREFIX_00001.
+ena_locus_tag_start = 10
+ena_locus_tag_step = 10
+ena_locus_tag_digits = 0
 ; GC donor splice site probability for GeneMark (ES/EP modes).
 gc_donor = 0.001
 ; Non-canonical splice sites passed to AUGUSTUS and kept in the ET-mode
@@ -153,12 +161,14 @@ enable = 0
 ; cpu: ProtT5 on cpus_per_task cores, no GPU requested, much slower
 ;      (partition = a CPU partition; allow a longer max_runtime).
 ; device = gpu
-; Pull the container image with:
-;   singularity pull fantasia_lite.sif docker://katharinahoff/fantasia_for_brain:lite.v1.0.0
+; Pull the container image (FANTASIA-Lite >= 1.1; older images are refused) with:
+;   singularity pull fantasia_lite.sif oras://ghcr.io/cbbio/fantasia-lite:sha-a36aed33328658c50a037e947c0c6bcb377996c8
 ; sif = /path/to/fantasia_lite.sif
+; HuggingFace cache with the ProtT5 revision pinned in the image (README, run_fantasia):
 ; hf_cache_dir = /path/to/huggingface_cache
-; Download the lookup bundle from https://zenodo.org/records/17720428 (fantasia_lite_data_folder.zip)
-; and extract it; set lookup_dir to the extracted directory.
+; Download lookup_table.npz, annotations.json and accessions.json from
+; https://zenodo.org/records/21485626 (DOI 10.5281/zenodo.19742925);
+; set lookup_dir to the directory that holds them.
 ; lookup_dir = /path/to/fantasia_lite_data_folder
 ; partition = gpu
 ; gpus = 1                ; device = gpu only

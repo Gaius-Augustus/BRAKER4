@@ -12,11 +12,11 @@ rules/common.smk):
   GeneMark-ETP run)
 
 Authors: Henning Krall, Katharina J. Hoff
-Version: 0.8.5-beta
+Version: 0.8.7-beta
 """
 
 __author__ = "Henning Krall,Katharina J. Hoff"
-__version__ = "0.8.5-beta"
+__version__ = "0.8.7-beta"
 
 import pandas as pd
 import configparser
@@ -70,6 +70,9 @@ _env_overrides = {
     'BRAKER4_AUTO_MODE_FALLBACK':             ('PARAMS', 'auto_mode_fallback'),
     'BRAKER4_FALLBACK_MIN_INTRONS':           ('PARAMS', 'fallback_min_introns'),
     'BRAKER4_TRANSLATION_TABLE':              ('PARAMS', 'translation_table'),
+    'BRAKER4_ENA_LOCUS_TAG_START':            ('PARAMS', 'ena_locus_tag_start'),
+    'BRAKER4_ENA_LOCUS_TAG_STEP':             ('PARAMS', 'ena_locus_tag_step'),
+    'BRAKER4_ENA_LOCUS_TAG_DIGITS':           ('PARAMS', 'ena_locus_tag_digits'),
     'BRAKER4_GC_DONOR':                       ('PARAMS', 'gc_donor'),
     'BRAKER4_ALLOW_HINTED_SPLICESITES':       ('PARAMS', 'allow_hinted_splicesites'),
     'BRAKER4_RUN_NCRNA':                      ('PARAMS', 'run_ncrna'),
@@ -329,6 +332,20 @@ config['fallback_min_introns'] = config_parser.getint(
 config['translation_table'] = config_parser.getint(
     'PARAMS', 'translation_table', fallback=1
 )
+
+# Numbering of the locus tags in the ENA GFF3 export (samples with
+# ena_locus_tag_prefix): PREFIX_<number>, numbers from start in steps of step,
+# zero-padded to digits (0 = as many as needed, at least 6).
+config['ena_locus_tag_start'] = config_parser.getint('PARAMS', 'ena_locus_tag_start', fallback=10)
+config['ena_locus_tag_step'] = config_parser.getint('PARAMS', 'ena_locus_tag_step', fallback=10)
+config['ena_locus_tag_digits'] = config_parser.getint('PARAMS', 'ena_locus_tag_digits', fallback=0)
+if (config['ena_locus_tag_start'] < 0 or config['ena_locus_tag_step'] < 1
+        or config['ena_locus_tag_digits'] < 0):
+    raise ValueError(
+        f"Invalid ENA locus tag numbering: ena_locus_tag_start = "
+        f"{config['ena_locus_tag_start']} (must be >= 0), ena_locus_tag_step = "
+        f"{config['ena_locus_tag_step']} (>= 1), ena_locus_tag_digits = "
+        f"{config['ena_locus_tag_digits']} (>= 0, 0 = automatic)")
 # GeneMark-ES (gmes_petap.pl) inside the teambraker/braker3 container
 # hard-rejects any genetic code except 1, 6, and 29. Verified at gmes_petap.pl
 # sub CheckGcode — it exits with "error, input genetic code X is not supported"
@@ -468,6 +485,12 @@ config['fantasia'] = {
     'max_runtime':      config_parser.get('fantasia', 'max_runtime',
                                           fallback=str(config['slurm_args']['max_runtime'])),
 }
+# FANTASIA-Lite image: the Apptainer SIF that CBBIO/FANTASIA-Lite publishes on
+# GHCR, pinned to the commit tag of FANTASIA-Lite main a36aed3 (2026-11-26;
+# 1.2.0 plus the FAISS lookup backend and neighbor_rank in raw results).
+# Not pulled by Snakemake: [fantasia] sif is the path of a pre-pulled copy.
+FANTASIA_IMAGE = "oras://ghcr.io/cbbio/fantasia-lite:sha-a36aed33328658c50a037e947c0c6bcb377996c8"
+FANTASIA_LOOKUP_URL = "https://zenodo.org/records/21485626/files/fantasia_lite_data_folder.tgz"
 if config['fantasia']['device'] not in ('gpu', 'cpu'):
     raise ValueError(
         f"fantasia.device must be 'gpu' or 'cpu', got {config['fantasia']['device']!r}"
@@ -477,7 +500,7 @@ if config['run_fantasia']:
         raise ValueError(
             "fantasia.enable=1 but fantasia.sif is empty. Set the path to the "
             "FANTASIA-Lite Singularity image (pre-pulled from "
-            "docker://katharinahoff/fantasia_for_brain:lite.v1.0.0) in config.ini "
+            f"{FANTASIA_IMAGE}) in config.ini "
             "[fantasia] sif=, or via BRAKER4_FANTASIA_SIF. You can stage both "
             "the SIF and the ProtT5 cache by running:\n"
             "    BRAKER4_DOWNLOAD_FANTASIA=1 bash test_data/download_test_data.sh"
@@ -488,7 +511,7 @@ if config['run_fantasia']:
             f"{config['fantasia']['sif']}\n"
             "BRAKER4 will not start a run that would only fail later inside the "
             "FANTASIA rule. Either pre-pull the image yourself with "
-            "`singularity pull <path> docker://katharinahoff/fantasia_for_brain:lite.v1.0.0`, "
+            f"`singularity pull <path> {FANTASIA_IMAGE}`, "
             "or run:\n"
             "    BRAKER4_DOWNLOAD_FANTASIA=1 bash test_data/download_test_data.sh"
         )
@@ -512,7 +535,8 @@ if config['run_fantasia']:
     if not config['fantasia']['lookup_dir']:
         raise ValueError(
             "fantasia.enable=1 but fantasia.lookup_dir is empty. Download the "
-            "FANTASIA V1 lookup bundle from Zenodo record 17720428 and set "
+            "FANTASIA-Lite V1 lookup bundle from Zenodo (DOI "
+            "10.5281/zenodo.19742925) and set "
             "fantasia.lookup_dir to the extracted directory in config.ini, or "
             "via BRAKER4_FANTASIA_LOOKUP_DIR."
         )
@@ -521,7 +545,7 @@ if config['run_fantasia']:
             f"fantasia.enable=1 but the configured lookup_dir does not exist: "
             f"{config['fantasia']['lookup_dir']}\n"
             "Download the FANTASIA V1 lookup bundle from "
-            "https://zenodo.org/records/17720428/files/fantasia_lite_data_folder.zip "
+            f"{FANTASIA_LOOKUP_URL} "
             "and extract it to that path."
         )
 

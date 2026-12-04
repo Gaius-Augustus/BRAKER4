@@ -3,8 +3,9 @@ Tests for scripts/gff3_to_ena.py (BRAKER4 GFF3 -> GFF3 for ENA decoupled
 annotation, https://ena-docs.readthedocs.io/en/latest/submit/gff3.html).
 
 The expectations follow ENA's validator gff3tools (enasequence/gff3tools,
-main of 2026-11-16): only INSDC qualifiers, one ID per multi-row feature,
-codon_start for the frame, partial in genomic orientation, locus_tag
+main of 2026-12-03, commit ad73ea2): only INSDC qualifiers, one ID per multi-row feature,
+codon_start for the frame, partial in biological orientation (gff3tools
+>= 6.0.0 and the ENA GFF3 page), locus_tag
 PREFIX_number, tRNA/rRNA overlap and length rules.
 
 All test data is synthetic: a random genome with planted gene models.
@@ -80,7 +81,7 @@ def rows(text):
 
 
 ALLOWED = {"ID", "Parent", "locus_tag", "product", "transl_table", "codon_start",
-           "inference", "partial", "pseudo", "note", "Dbxref"}
+           "inference", "experiment", "partial", "pseudo", "note", "Dbxref"}
 
 
 def assert_ena_shape(text):
@@ -203,9 +204,10 @@ def test_complete_and_5prime_partial(tmp_path):
     cds2 = [x for x in r if x[1] == "CDS" and x[2] > 2000]
     assert [(x[2], x[3], x[5]) for x in cds2] == [(3001, 3124, "1")]
     a = cds2[0][6]
-    assert a["codon_start"] == "2" and a["partial"] == "end"
+    # biological orientation: the 5' end is "start", also on the minus strand
+    assert a["codon_start"] == "2" and a["partial"] == "start"
     for t in ("mRNA", "gene", "exon"):
-        assert [x for x in r if x[1] == t and x[2] > 2000][0][6]["partial"] == "end"
+        assert [x for x in r if x[1] == t and x[2] > 2000][0][6]["partial"] == "start"
     assert "partial_5prime\t1" in rep
 
 
@@ -276,13 +278,13 @@ def test_internal_stop_is_pseudo(tmp_path):
 def test_ciliate_code(tmp_path):
     """Table 6: TAA is Gln, only TGA stops."""
     gen = Genome(3000, seed=5)
-    gen.put(1001, "ATG" + codons(gen.rng, 10) + "TAA" + codons(gen.rng, 10) + "TGA")
+    gen.put(1001, "ATG" + codons(gen.rng, 10) + "TAA" + codons(gen.rng, 20) + "TGA")
     gff = (
-        "X1\tAUGUSTUS\tgene\t1001\t1069\t.\t+\t.\tID=g1\n"
-        "X1\tAUGUSTUS\tmRNA\t1001\t1069\t.\t+\t.\tID=g1.t1;Parent=g1\n"
-        "X1\tAUGUSTUS\tCDS\t1001\t1069\t.\t+\t0\tParent=g1.t1\n"
+        "X1\tAUGUSTUS\tgene\t1001\t1099\t.\t+\t.\tID=g1\n"
+        "X1\tAUGUSTUS\tmRNA\t1001\t1099\t.\t+\t.\tID=g1.t1;Parent=g1\n"
+        "X1\tAUGUSTUS\tCDS\t1001\t1099\t.\t+\t0\tParent=g1.t1\n"
         "X1\tAUGUSTUS\tstart_codon\t1001\t1003\t.\t+\t0\tParent=g1.t1\n"
-        "X1\tAUGUSTUS\tstop_codon\t1067\t1069\t.\t+\t0\tParent=g1.t1\n"
+        "X1\tAUGUSTUS\tstop_codon\t1097\t1099\t.\t+\t0\tParent=g1.t1\n"
     )
     _, out, _ = run(tmp_path, gff, ">X1\n" + gen.text() + "\n", "--translation-table", "6")
     a = [x for x in rows(out) if x[1] == "CDS"][0][6]
@@ -377,18 +379,19 @@ def test_ncrna(tmp_path):
 # sequence names, prefix, errors
 # ---------------------------------------------------------------------------
 
+# one complete gene of 30 aa (above the 25 aa minimum of ENA)
 SIMPLE = (
-    "{sid}\tAUGUSTUS\tgene\t1001\t1072\t.\t+\t.\tID=g1\n"
-    "{sid}\tAUGUSTUS\tmRNA\t1001\t1072\t.\t+\t.\tID=g1.t1;Parent=g1\n"
-    "{sid}\tAUGUSTUS\tCDS\t1001\t1072\t.\t+\t0\tParent=g1.t1\n"
+    "{sid}\tAUGUSTUS\tgene\t1001\t1093\t.\t+\t.\tID=g1\n"
+    "{sid}\tAUGUSTUS\tmRNA\t1001\t1093\t.\t+\t.\tID=g1.t1;Parent=g1\n"
+    "{sid}\tAUGUSTUS\tCDS\t1001\t1093\t.\t+\t0\tParent=g1.t1\n"
     "{sid}\tAUGUSTUS\tstart_codon\t1001\t1003\t.\t+\t0\tParent=g1.t1\n"
-    "{sid}\tAUGUSTUS\tstop_codon\t1070\t1072\t.\t+\t0\tParent=g1.t1\n"
+    "{sid}\tAUGUSTUS\tstop_codon\t1091\t1093\t.\t+\t0\tParent=g1.t1\n"
 )
 
 
 def simple_genome(sid):
     gen = Genome(2000, seed=7)
-    gen.put(1001, "ATG" + codons(gen.rng, 22) + "TAA")
+    gen.put(1001, "ATG" + codons(gen.rng, 29) + "TAA")
     return f">{sid}\n" + gen.text() + "\n"
 
 
@@ -421,9 +424,270 @@ def test_unmapped_sequence_and_missing_sequence(tmp_path):
     assert res.returncode != 0 and "missing from the genome" in res.stderr
 
 
-def test_short_complete_cds_has_inference(tmp_path):
-    """Complete CDS under 25 aa need /inference (gff3tools CDS_LENGTH)."""
+def test_cds_has_inference(tmp_path):
     _, out, rep = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"))
     a = [x for x in rows(out) if x[1] == "CDS"][0][6]
     assert a["inference"].startswith("ab initio prediction:AUGUSTUS")
-    assert "complete_cds_lt_25aa\t1" in rep
+    assert "complete_cds_lt_25aa" not in rep
+
+
+SHORT = (
+    # g1: complete, 16 aa (51 nt with stop); g2: complete, 30 aa
+    "X1\tAUGUSTUS\tgene\t1001\t1051\t.\t+\t.\tID=g1\n"
+    "X1\tAUGUSTUS\tmRNA\t1001\t1051\t.\t+\t.\tID=g1.t1;Parent=g1\n"
+    "X1\tAUGUSTUS\tCDS\t1001\t1051\t.\t+\t0\tParent=g1.t1\n"
+    "X1\tAUGUSTUS\tstart_codon\t1001\t1003\t.\t+\t0\tParent=g1.t1\n"
+    "X1\tAUGUSTUS\tstop_codon\t1049\t1051\t.\t+\t0\tParent=g1.t1\n"
+    "X1\tAUGUSTUS\tgene\t1501\t1593\t.\t+\t.\tID=g2\n"
+    "X1\tAUGUSTUS\tmRNA\t1501\t1593\t.\t+\t.\tID=g2.t1;Parent=g2\n"
+    "X1\tAUGUSTUS\tCDS\t1501\t1593\t.\t+\t0\tParent=g2.t1\n"
+    "X1\tAUGUSTUS\tstart_codon\t1501\t1503\t.\t+\t0\tParent=g2.t1\n"
+    "X1\tAUGUSTUS\tstop_codon\t1591\t1593\t.\t+\t0\tParent=g2.t1\n"
+)
+
+
+def short_genome():
+    gen = Genome(2000, seed=8)
+    gen.put(1001, "ATG" + codons(gen.rng, 15) + "TAA")
+    gen.put(1501, "ATG" + codons(gen.rng, 29) + "TAA")
+    return ">X1\n" + gen.text() + "\n"
+
+
+def gene_support(tmp_path, g1_introns, g1_exons):
+    """gene_support.tsv as scripts/gene_support_summary.py writes it."""
+    p = tmp_path / "gene_support.tsv"
+    head = ("gene_id\ttranscript_id\tchrom\tstrand\tnum_introns\t"
+            "introns_sup_rnaseq\tpct_introns_sup_rnaseq\t"
+            "introns_sup_protein\tpct_introns_sup_protein\t"
+            "introns_sup_any\tpct_introns_sup_any\tnum_exons\t"
+            "exons_sup_rnaseq\tpct_exons_sup_rnaseq\t"
+            "exons_sup_protein\tpct_exons_sup_protein\t"
+            "exons_sup_any\tpct_exons_sup_any")
+    p.write_text("# Gene support summary\n" + head + "\n"
+                 f"g1\tg1.t1\tX1\t+\t0\t0\tNA\t0\tNA\t{g1_introns}\tNA\t1\t"
+                 f"NA\tNA\t{g1_exons}\t0.0\t{g1_exons}\t0.0\n"
+                 "g2\tg2.t1\tX1\t+\t0\t0\tNA\t0\tNA\t0\tNA\t1\tNA\tNA\t0\t0.0\t0\t0.0\n")
+    return str(p)
+
+
+def test_short_complete_cds_needs_hint_support(tmp_path):
+    """Complete CDS under 25 aa: kept with hint support (and /inference),
+    left out without it or without gene_support.tsv."""
+    for extra in ([], ["--gene-support", gene_support(tmp_path, 0, 0)]):
+        _, out, rep = run(tmp_path, SHORT, short_genome(), *extra)
+        assert_ena_shape(out)
+        assert [x[6]["ID"] for x in rows(out) if x[1] == "gene"] == ["g2"]
+        assert "dropped_short_cds_without_hint_support\t1" in rep
+        assert "g1.t1: complete CDS of 16 aa without hint support" in rep
+        assert "g1.t1" not in (tmp_path / "ids.tsv").read_text()
+        # locus tags count only genes that are written
+        assert "BRKTEST_000010" in out and "BRKTEST_000020" not in out
+    _, out, rep = run(tmp_path, SHORT, short_genome(),
+                      "--gene-support", gene_support(tmp_path, 0, 1))
+    assert [x[6]["ID"] for x in rows(out) if x[1] == "gene"] == ["g1", "g2"]
+    a = [x for x in rows(out) if x[1] == "CDS"][0][6]
+    assert a["inference"].startswith("ab initio prediction:AUGUSTUS")
+    assert "short_cds_kept_with_hint_support\t1" in rep
+    # partial short CDS are not subject to the minimum
+    gff = SHORT.replace("X1\tAUGUSTUS\tstart_codon\t1001\t1003\t.\t+\t0\tParent=g1.t1\n", "")
+    gff = gff.replace("\tCDS\t1001\t1051\t.\t+\t0", "\tCDS\t1004\t1051\t.\t+\t0")
+    _, out, rep = run(tmp_path, gff, short_genome())
+    assert [x[6]["ID"] for x in rows(out) if x[1] == "gene"] == ["g1", "g2"]
+    assert "dropped_short_cds" not in rep
+
+
+# ---------------------------------------------------------------------------
+# NCBI assembly report, input checks, pseudo from the input
+# ---------------------------------------------------------------------------
+
+def assembly_report(tmp_path, rows, accession="GCA_900000001.1"):
+    """rows: (Sequence-Name, GenBank-Accn, Sequence-Length)."""
+    p = tmp_path / "GCA_assembly_report.txt"
+    lines = ["# Assembly name:  test", f"# GenBank assembly accession: {accession}",
+             "# Sequence-Name\tSequence-Role\tAssigned-Molecule\t"
+             "Assigned-Molecule-Location/Type\tGenBank-Accn\tRelationship\t"
+             "RefSeq-Accn\tAssembly-Unit\tSequence-Length\tUCSC-style-name"]
+    for name, acc, length in rows:
+        lines.append(f"{name}\tunplaced-scaffold\tna\tna\t{acc}\t<>\tna\t"
+                     f"Primary Assembly\t{length}\tna")
+    p.write_text("\n".join(lines) + "\n")
+    return str(p)
+
+
+def test_assembly_report_names_and_lengths(tmp_path):
+    rep_file = assembly_report(tmp_path, [("X1", "CAXYZ010000001.1", 2000),
+                                          ("X2", "CAXYZ010000002.1", 500)])
+    _, out, rep = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                      "--assembly-report", rep_file)
+    assert_ena_shape(out)
+    assert "##sequence-region CAXYZ010000001.1 1 2000" in out
+    assert all(x[0] == "CAXYZ010000001.1" for x in rows(out))
+    assert rep.startswith("assembly_accession\tGCA_900000001.1\n")
+    assert "sequences_length_checked_against_assembly\t1" in rep
+    # the FASTA may already use the accessions
+    _, out, _ = run(tmp_path, SIMPLE.format(sid="CAXYZ010000001.1"),
+                    simple_genome("CAXYZ010000001.1"), "--assembly-report", rep_file)
+    assert "##sequence-region CAXYZ010000001.1 1 2000" in out
+
+
+def test_assembly_report_with_seqid_map(tmp_path):
+    rep_file = assembly_report(tmp_path, [("scf1", "CAXYZ010000001.1", 2000)])
+    m = tmp_path / "map.tsv"
+    m.write_text("ctg.a\tCAXYZ010000001.1\n")
+    _, out, _ = run(tmp_path, SIMPLE.format(sid="ctg.a"), simple_genome("ctg.a"),
+                    "--seqid-map", str(m), "--assembly-report", rep_file)
+    assert "##sequence-region CAXYZ010000001.1 1 2000" in out
+
+
+def test_assembly_report_length_mismatch_and_missing(tmp_path):
+    rep_file = assembly_report(tmp_path, [("X1", "CAXYZ010000001.1", 1999)])
+    res, _, _ = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                    "--assembly-report", rep_file, check=False)
+    assert res.returncode != 0 and "1999 bp in assembly GCA_900000001.1" in res.stderr
+    rep_file = assembly_report(tmp_path, [("X2", "CAXYZ010000002.1", 2000)])
+    res, _, _ = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                    "--assembly-report", rep_file, check=False)
+    assert res.returncode != 0 and "not in assembly GCA_900000001.1" in res.stderr
+
+
+def test_assembly_report_without_accession_line(tmp_path):
+    p = tmp_path / "bad_report.txt"
+    p.write_text("X1\tunplaced-scaffold\tna\tna\tCAXYZ010000001.1\t<>\tna\tPrimary Assembly\t2000\tna\n")
+    res, _, _ = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                    "--assembly-report", str(p), check=False)
+    assert res.returncode != 0 and "GenBank assembly accession" in res.stderr
+
+
+def test_input_checks(tmp_path):
+    # start > end is turned round, an unencoded ';' is joined to the value
+    gff = SIMPLE.format(sid="X1").replace(
+        "gene\t1001\t1093\t.\t+\t.\tID=g1",
+        "gene\t1093\t1001\t.\t+\t.\tID=g1;Note=catalytic domain (part); domain X")
+    _, out, rep = run(tmp_path, gff, simple_genome("X1"))
+    assert_ena_shape(out)
+    assert [x[2:4] for x in rows(out) if x[1] == "gene"] == [(1001, 1093)]
+    assert "input_start_after_end_swapped\t1" in rep
+    assert "input_attribute_unencoded_semicolon\t1" in rep
+    # start 0
+    gff = SIMPLE.format(sid="X1").replace("gene\t1001", "gene\t0")
+    res, _, _ = run(tmp_path, gff, simple_genome("X1"), check=False)
+    assert res.returncode != 0 and "below 1" in res.stderr
+    # CDS on another sequence than its mRNA
+    gff = SIMPLE.format(sid="X1").replace("X1\tAUGUSTUS\tCDS", "X2\tAUGUSTUS\tCDS")
+    res, _, _ = run(tmp_path, gff, simple_genome("X1"), check=False)
+    assert res.returncode != 0 and "its parent g1.t1 on X1" in res.stderr
+
+
+def test_pseudo_from_input(tmp_path):
+    gff = SIMPLE.format(sid="X1").replace("\tCDS\t1001\t1093\t.\t+\t0\tParent=g1.t1",
+                                          "\tCDS\t1001\t1093\t.\t+\t0\tParent=g1.t1;pseudo=true")
+    _, out, rep = run(tmp_path, gff, simple_genome("X1"))
+    assert_ena_shape(out)
+    a = [x for x in rows(out) if x[1] == "CDS"][0][6]
+    assert a["pseudo"] == "true" and "note" not in a
+    assert "product" not in a and "transl_table" not in a
+    assert "pseudo_from_input\t1" in rep
+    gff = SIMPLE.format(sid="X1").replace("\tgene\t", "\tpseudogene\t")
+    _, out, _ = run(tmp_path, gff, simple_genome("X1"))
+    gene = [x for x in rows(out) if x[1] == "gene"][0][6]
+    cds = [x for x in rows(out) if x[1] == "CDS"][0][6]
+    assert gene["pseudo"] == "true" and cds["pseudo"] == "true"
+
+
+def test_minus_strand_3prime_partial_is_end(tmp_path):
+    """Minus strand without stop codon: the 3' end is the lower coordinate,
+    written as partial=end (biological orientation)."""
+    gen = Genome(3000, seed=9)
+    bio = "ATG" + codons(gen.rng, 40)               # no stop, 123 nt
+    gen.put(1001, rc(bio))                          # 1001..1123
+    gff = (
+        "X1\tAUGUSTUS\tgene\t1001\t1123\t.\t-\t.\tID=g1\n"
+        "X1\tAUGUSTUS\tmRNA\t1001\t1123\t.\t-\t.\tID=g1.t1;Parent=g1\n"
+        "X1\tAUGUSTUS\tCDS\t1001\t1123\t.\t-\t0\tParent=g1.t1\n"
+        "X1\tAUGUSTUS\tstart_codon\t1121\t1123\t.\t-\t0\tParent=g1.t1\n"
+    )
+    _, out, rep = run(tmp_path, gff, ">X1\n" + gen.text() + "\n")
+    assert_ena_shape(out)
+    for t in ("gene", "mRNA", "exon", "CDS"):
+        assert [x for x in rows(out) if x[1] == t][0][6]["partial"] == "end"
+    assert "partial_3prime\t1" in rep
+
+
+
+# ---------------------------------------------------------------------------
+# GFF3 files not written by BRAKER (source '.', product, evidence in the input)
+# ---------------------------------------------------------------------------
+
+def external_case():
+    """g1: 30 aa, product on the CDS and a Note with an unencoded ';';
+    g2: 30 aa, product on the mRNA only; g3: 16 aa without evidence;
+    g4: 16 aa with an inference of its own. No codon rows, source '.'."""
+    gen = Genome(6000, seed=12)
+    gen.put(1001, "ATG" + codons(gen.rng, 29) + "TAA")    # 1001..1093
+    gen.put(2001, "ATG" + codons(gen.rng, 29) + "TAA")    # 2001..2093
+    gen.put(3001, "ATG" + codons(gen.rng, 15) + "TGA")    # 3001..3051
+    gen.put(4001, "ATG" + codons(gen.rng, 15) + "TAG")    # 4001..4051
+    rows_ = []
+    for gid, a, b, cds_attrs, mrna_attrs in (
+            ("g1", 1001, 1093, ";product=ABC transporter;Note=catalytic domain (part); domain X", ""),
+            ("g2", 2001, 2093, "", ";product=kinase"),
+            ("g3", 3001, 3051, "", ""),
+            ("g4", 4001, 4051, ";inference=similar to AA sequence:UniProtKB:P12345", "")):
+        rows_ += [f"S1\t.\tgene\t{a}\t{b}\t.\t+\t.\tID={gid}",
+                  f"S1\t.\tmRNA\t{a}\t{b}\t.\t+\t.\tID={gid}.t1;Parent={gid}{mrna_attrs}",
+                  f"S1\t.\texon\t{a}\t{b}\t.\t+\t.\tParent={gid}.t1",
+                  f"S1\t.\tCDS\t{a}\t{b}\t.\t+\t0\tID={gid}.cds;Parent={gid}.t1{cds_attrs}"]
+    return "##gff-version 3\n" + "\n".join(rows_) + "\n", ">S1 test\n" + gen.text() + "\n"
+
+
+def test_external_gff3_keeps_annotation(tmp_path):
+    gff, fa = external_case()
+    _, out, rep = run(tmp_path, gff, fa)
+    assert_ena_shape(out)
+    cds = {x[6]["Parent"]: x[6] for x in rows(out) if x[1] == "CDS"}
+    assert sorted(cds) == ["g1.t1", "g2.t1", "g4.t1"]          # g3: 16 aa, no evidence
+    assert cds["g1.t1"]["product"] == "ABC transporter"
+    assert cds["g1.t1"]["note"] == "catalytic domain (part)%3B domain X"
+    assert cds["g2.t1"]["product"] == "kinase"
+    # source '.': no program in /inference
+    assert cds["g1.t1"]["inference"] == "ab initio prediction"
+    # the input inference is kept and counts as evidence for the short CDS
+    assert cds["g4.t1"]["inference"] == "similar to AA sequence:UniProtKB:P12345"
+    assert "product_from_input\t2" in rep
+    assert "short_cds_kept_with_input_evidence\t1" in rep
+    assert "dropped_short_cds_without_hint_support\t1" in rep
+    assert "inference_without_source_column\t2" in rep
+
+
+def test_external_gff3_inference_program(tmp_path):
+    gff, fa = external_case()
+    _, out, _ = run(tmp_path, gff, fa, "--inference-program", "EVidenceModeler:2.1")
+    cds = {x[6]["Parent"]: x[6] for x in rows(out) if x[1] == "CDS"}
+    assert cds["g1.t1"]["inference"] == "ab initio prediction:EVidenceModeler:2.1"
+    assert cds["g4.t1"]["inference"] == "similar to AA sequence:UniProtKB:P12345"
+
+
+def test_braker_source_ignores_inference_program(tmp_path):
+    _, out, rep = run(tmp_path, SIMPLE.format(sid="X1"), simple_genome("X1"),
+                      "--inference-program", "OTHER")
+    a = [x for x in rows(out) if x[1] == "CDS"][0][6]
+    assert a["inference"].startswith("ab initio prediction:AUGUSTUS")
+    assert a["product"] == "hypothetical protein"
+    assert "product_from_input" not in rep
+
+
+def test_locus_tag_numbering(tmp_path):
+    gff, fa = external_case()          # three genes are written
+    _, out, _ = run(tmp_path, gff, fa)
+    tags = sorted({x[6]["locus_tag"] for x in rows(out)})
+    assert tags == ["BRKTEST_000010", "BRKTEST_000020", "BRKTEST_000030"]
+    _, out, _ = run(tmp_path, gff, fa, "--locus-tag-start", "1", "--locus-tag-step", "1",
+                    "--locus-tag-digits", "5")
+    tags = sorted({x[6]["locus_tag"] for x in rows(out)})
+    assert tags == ["BRKTEST_00001", "BRKTEST_00002", "BRKTEST_00003"]
+    assert "BRKTEST_00001\n" in (tmp_path / "ids.tsv").read_text()
+    res, _, _ = run(tmp_path, gff, fa, "--locus-tag-start", "95", "--locus-tag-step", "5",
+                    "--locus-tag-digits", "2", check=False)
+    assert res.returncode != 0 and "do not fit into 2 digits" in res.stderr
+    res, _, _ = run(tmp_path, gff, fa, "--locus-tag-step", "0", check=False)
+    assert res.returncode != 0 and "--locus-tag-step >= 1" in res.stderr

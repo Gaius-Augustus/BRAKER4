@@ -86,7 +86,7 @@ mkdir ~/my_braker4_run
 cd ~/my_braker4_run
 ```
 
-Write a `samples.csv`. BRAKER4 reads the columns by name, so their order does not matter, but the names must match. The header below carries all the evidence columns; copy it as a starting point. The optional `ena_locus_tag_prefix`, `ena_taxid`, and `ena_seqid_map` columns (see the README) can be appended after `reference_gtf`.
+Write a `samples.csv`. BRAKER4 reads the columns by name, so their order does not matter, but the names must match. The header below carries all the evidence columns; copy it as a starting point. The optional `ena_locus_tag_prefix`, `ena_taxid`, `ena_seqid_map`, and `ena_assembly_report` columns (see the README) can be appended after `reference_gtf`.
 
 ```csv
 sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_ids,varus_genus,varus_species,isoseq_bam,isoseq_fastq,busco_lineage,reference_gtf

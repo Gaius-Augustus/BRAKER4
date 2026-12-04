@@ -350,7 +350,7 @@ Consult your HPC administrator if Singularity is not available. BRAKER4 will aut
 | FEELnc | `quay.io/biocontainers/feelnc:0.2--pl526_0` | 323 MB | lncRNA prediction (only when `run_ncrna = 1` and transcript evidence is present) |
 | gffcompare | `quay.io/biocontainers/gffcompare:0.12.6--h9f5acd7_1` | 11 MB | Evaluation against a reference annotation (only when `reference_gtf` is set) |
 | rustar + samtools | `gaiusaugustus/rustar:0.2.0-32fbbc1` | 35 MB | rustar-aligner 0.2.0 (commit 32fbbc1, a Rust reimplementation of STAR) and samtools 1.21, for the alignment of FASTQ and SRA reads (only when `rnaseq_aligner = rustar`). Built from [containers/rustar/](containers/rustar/) |
-| FANTASIA-Lite | `katharinahoff/fantasia_for_brain:lite.v1.0.0` | ~6 GB | Functional GO annotation via ProtT5 protein language model embeddings (optional, only when `fantasia.enable = 1`; GPU, or CPU with `device = cpu`; see `run_fantasia` warning below) |
+| FANTASIA-Lite | `oras://ghcr.io/cbbio/fantasia-lite:sha-a36aed33328658c50a037e947c0c6bcb377996c8` | 6.5 GB | Functional GO annotation via ProtT5 protein language model embeddings (optional, only when `fantasia.enable = 1`; GPU, or CPU with `device = cpu`; see `run_fantasia` warning below). The Apptainer SIF published by [FANTASIA-Lite](https://github.com/CBBIO/FANTASIA-Lite) (1.2.0 plus the FAISS lookup backend, commit a36aed3); pulled once by hand, not by Snakemake |
 
 A full BRAKER4 container cache is **roughly 10 GB** on disk if every optional feature is enabled. A minimal ES-mode run without ncRNA, masking, OMArk, IsoSeq, VARUS, or gffcompare only needs the main BRAKER, BUSCO, and AGAT containers (~3.6 GB).
 
@@ -470,8 +470,9 @@ sample_name,genome,genome_masked,protein_fasta,bam_files,fastq_r1,fastq_r2,sra_i
 | `ena_locus_tag_prefix` | no | Turns on the ENA GFF3 export (see [ENA export](#ena-gff3-export-for-decoupled-annotation-submission)). The locus_tag prefix registered with ENA: 3-12 upper-case letters or digits, starting with a letter. |
 | `ena_taxid` | no | NCBI taxonomy ID of the species, written as `##species` in the ENA GFF3. |
 | `ena_seqid_map` | no | Tab-separated file without header: BRAKER sequence name, tab, ENA sequence name or accession. Needed when the assembly was submitted to ENA under other names, or when a sequence name contains a `.` that is not a version suffix. BRAKER sequence names are the first word of the FASTA headers. |
+| `ena_assembly_report` | no | NCBI assembly report of the assembly submitted to ENA (`GCA_*_assembly_report.txt`, from the NCBI Assembly FTP directory). Sequences are written under their GenBank accessions (unless `ena_seqid_map` names them), every annotated sequence must be in the assembly under one of its names, and its length must equal the registered length. The GCA accession goes into `braker.ena.report.txt`. |
 
-The three `ena_*` columns and `fastq_single` are optional and can be appended after `reference_gtf` in the header.
+The four `ena_*` columns and `fastq_single` are optional and can be appended after `reference_gtf` in the header.
 
 **Mode auto-detection logic:**
 
@@ -555,6 +556,9 @@ use_compleasm_hints = 1             # 0 to keep BUSCO CDSpart hints out of AUGUS
 skip_busco = 0                      # set to 1 to skip the (slow) full BUSCO pipeline
 run_omark = 0                       # set to 1 to run OMArk (requires LUCA.h5 database, ~8.8 GB)
 translation_table = 1               # genetic code table (1=standard, 6=ciliate); only ES/ET/EP modes
+ena_locus_tag_start = 10            # ENA export: number of the first locus tag
+ena_locus_tag_step = 10             # ENA export: step between locus tag numbers
+ena_locus_tag_digits = 0            # ENA export: digits of the locus tag number (0 = as many as needed, at least 6)
 gc_donor = 0.001                    # GC donor splice site probability for GeneMark (ES/EP modes)
 allow_hinted_splicesites = gcag,atac # non-canonical splice sites for AUGUSTUS and for the ET intron hints (comma-separated)
 augustus_chunksize = 3000000        # genome chunk size (bp) for parallel AUGUSTUS prediction
@@ -575,7 +579,7 @@ enable = 0
 # device = gpu                      # gpu (default) or cpu
 # sif = /path/to/fantasia_lite.sif
 # hf_cache_dir = /path/to/huggingface_cache
-# lookup_dir = /path/to/fantasia_v1_lookup   # Zenodo record 17720428
+# lookup_dir = /path/to/fantasia_v1_lookup   # Zenodo DOI 10.5281/zenodo.19742925
 # partition = gpu                   # SLURM partition for the FANTASIA job (only for SLURM executor)
 # gpus = 1                          # number of GPUs to request (device = gpu only)
 # mem_mb = 25000                    # memory for the FANTASIA job (MB)
@@ -1170,6 +1174,10 @@ This option is passed to GeneMark (`--gcode`) and AUGUSTUS (`translation_table` 
 
 **Important:** Alternative translation tables are only supported in **ES**, **ET**, and **EP** modes. GeneMark-ETP has no genetic code option, and the GeneMarkS-T it runs on the assembled transcripts (`gmst.pl`) supports codes 1, 4 and 11 only; both always use the standard code. The pipeline therefore exits with an error if `translation_table` is set to a non-standard value with ETP, IsoSeq, or dual mode input data.
 
+### ena_locus_tag_start, ena_locus_tag_step and ena_locus_tag_digits
+
+Numbering of the locus tags in the ENA GFF3 export (samples with `ena_locus_tag_prefix` in `samples.csv`). Genes are numbered in genome order from `ena_locus_tag_start` in steps of `ena_locus_tag_step`, zero-padded to `ena_locus_tag_digits` digits. The defaults (`10`, `10`, `0` = as many digits as needed, at least 6) give `PREFIX_000010`, `PREFIX_000020`, ...; a step of 10 leaves room for genes added later. `start = 1`, `step = 1`, `digits = 5` give `PREFIX_00001`, `PREFIX_00002`, ... BRAKER4 stops if the numbers do not fit into the given digits. The environment variables are `BRAKER4_ENA_LOCUS_TAG_START`, `BRAKER4_ENA_LOCUS_TAG_STEP` and `BRAKER4_ENA_LOCUS_TAG_DIGITS`; the script takes `--locus-tag-start`, `--locus-tag-step` and `--locus-tag-digits`.
+
 ### gc_donor
 
 GC donor splice site probability threshold for GeneMark (passed as `--gc_donor`). Default is `0.001`. This controls how aggressively GeneMark looks for non-canonical GC-AG splice sites. Only applies to ES and EP modes (ET and ETP infer splice sites from RNA-Seq evidence). Set to `0` to disable GC-AG donor recognition in GeneMark.
@@ -1316,36 +1324,64 @@ idempotent -- re-running the script after a successful stage is a no-op.
 If you prefer to do the staging manually (e.g. you already have a lab-wide
 copy of the SIF somewhere), the equivalent commands are:
 
-1.  **Pull the FANTASIA-Lite container.** It is *not* automatically downloaded by
-    Snakemake because GPU-bound containers should be pre-staged on the node where
-    they will run:
+1.  **Pull the FANTASIA-Lite container** (6.5 GB, the Apptainer image that
+    FANTASIA-Lite publishes on GHCR; Singularity >= 3.x and Apptainer pull
+    `oras://` URIs). It is *not* downloaded by Snakemake:
 
     ```bash
-    singularity pull fantasia_lite.sif docker://katharinahoff/fantasia_for_brain:lite.v1.0.0
+    singularity pull fantasia_lite.sif \
+        oras://ghcr.io/cbbio/fantasia-lite:sha-a36aed33328658c50a037e947c0c6bcb377996c8
+    echo "4b92c9c3859d9407e862088f4f524669f772b5a3f6aabb38af4158e56f6b1545  fantasia_lite.sif" | sha256sum -c -
     ```
 
-2.  **Pre-cache the ProtT5 weights** (~5 GB). FANTASIA-Lite is configured to run
-    in offline mode (`HF_HUB_OFFLINE=1`), so the HuggingFace model must already be
-    on disk before the rule is invoked:
+    Images older than FANTASIA-Lite 1.1 (code under `/opt/fantasia-lite/`,
+    such as `katharinahoff/fantasia_for_brain:lite.v1.0.0`, which BRAKER4 used
+    up to 0.8.3) are refused by `fantasia_annotate` with a message naming the
+    image to pull.
+
+2.  **Pre-cache the ProtT5 weights** (~5 GB). FANTASIA-Lite runs offline
+    (`HF_HUB_OFFLINE=1`) and loads the ProtT5 revision pinned in the image
+    (`973be27c52ee6474de9c945952a8008aeb2a1a73` in commit a36aed3), so exactly
+    that snapshot must be in the cache:
 
     ```bash
-    export HF_HOME=/path/to/huggingface_cache
-    singularity exec --nv fantasia_lite.sif python3 -c \
+    HF=/path/to/huggingface_cache
+    singularity exec --cleanenv -B "$HF" fantasia_lite.sif \
+        env HF_HOME="$HF" /opt/fantasia/venv/bin/python -c \
         "from transformers import T5Tokenizer, T5EncoderModel; \
-         T5Tokenizer.from_pretrained('Rostlab/prot_t5_xl_uniref50'); \
-         T5EncoderModel.from_pretrained('Rostlab/prot_t5_xl_uniref50')"
+         r = '973be27c52ee6474de9c945952a8008aeb2a1a73'; \
+         T5Tokenizer.from_pretrained('Rostlab/prot_t5_xl_uniref50', revision=r); \
+         T5EncoderModel.from_pretrained('Rostlab/prot_t5_xl_uniref50', revision=r)"
     ```
 
-3. **Download the lookup bundle** (~1.7 GB, Zenodo record 17720428). The V1
-    container no longer bundles the lookup data; it must be available on disk and
-    bind-mounted at runtime:
+    `hf_cache_dir` may be this `HF_HOME` directory (models under `hub/`) or the
+    `hub/` directory itself. A cache staged for BRAKER4 0.8.3 or earlier
+    usually already holds this revision (it was `main` of the model repository);
+    `fantasia_annotate` checks for
+    `models--Rostlab--prot_t5_xl_uniref50/snapshots/<revision>/` before it starts.
+
+3. **Download the lookup bundle** (~1.8 GB, FANTASIA-Lite V1 lookup bundle
+    1.0.1, Zenodo record 21485626, concept DOI
+    [10.5281/zenodo.19742925](https://doi.org/10.5281/zenodo.19742925)). The
+    container does not bundle the lookup data; it must be on disk and is
+    bind-mounted read-only at runtime. The three files can be downloaded
+    one by one:
 
     ```bash
-    wget -O fantasia_lite_data_folder.zip \
-        https://zenodo.org/records/17720428/files/fantasia_lite_data_folder.zip
-    echo "4f41b1dd2242a7750b601aff50501360  fantasia_lite_data_folder.zip" | md5sum -c -
-    unzip fantasia_lite_data_folder.zip -d /path/to/fantasia_v1_lookup
+    mkdir -p /path/to/fantasia_v1_lookup && cd /path/to/fantasia_v1_lookup
+    for f in lookup_table.npz annotations.json accessions.json; do
+        wget "https://zenodo.org/records/21485626/files/$f"
+    done
+    md5sum -c - <<'MD5'
+    7ca1ec067808aecde036aa628eb34b5b  lookup_table.npz
+    63bf7f93b39f3041366048e17b33a3e7  annotations.json
+    f8e93af95f07f7a2c197eeaae82887cc  accessions.json
+    MD5
     ```
+
+    A bundle extracted from Zenodo record 17720428 (BRAKER4 0.8.3 and
+    earlier) has the same three files; if the `md5sum -c` above passes in
+    that directory, it needs no new download.
 
 Either way, BRAKER4 verifies up front -- at config-parse time, before any rule
 runs -- that `fantasia.sif`, `fantasia.hf_cache_dir`, and `fantasia.lookup_dir`
@@ -1422,6 +1458,9 @@ The remaining FANTASIA artefacts are collected under
     configured `min_score` cutoff. Embedded inline in the HTML report.
 -   `topgo/` -- topGO-compatible per-namespace exports for downstream R analysis.
 -   `failed_sequences.csv` -- any proteins that failed to embed (usually empty).
+-   `model_provenance.yaml`, `run_metadata.yaml` -- FANTASIA-Lite's record of
+    the ProtT5 repository and revision, package versions, command and
+    coverage of the run.
 
 The FANTASIA-Lite step is also reflected in the methods narrative of the HTML
 report and in the runtime/benchmark table. The two FANTASIA citations
@@ -1436,10 +1475,12 @@ automatically when this step runs.
     are not validated and may run out of memory on long proteins.
 -   The HuggingFace cache must contain `Rostlab/prot_t5_xl_uniref50`. If the
     transformers library cannot find it offline, the rule fails immediately.
--   The V1 container no longer bundles the lookup data. Ensure `lookup_dir`
+-   The container does not bundle the lookup data. Ensure `lookup_dir`
     contains `lookup_table.npz`, `annotations.json`, and `accessions.json`
-    (extracted from the Zenodo record 17720428 zip). The directory is
-    bind-mounted inside the container at its host path.
+    (Zenodo record 21485626). The directory is bind-mounted read-only inside
+    the container at its host path.
+-   With `device = gpu`, FANTASIA-Lite >= 1.1 loads ProtT5 in float16
+    (float32 on CPU).
 
 Output of BRAKER4
 =================
@@ -1524,16 +1565,31 @@ If `ena_locus_tag_prefix` is set for a sample in `samples.csv`, the `export_ena_
 The export:
 
 -   keeps only INSDC qualifiers (`locus_tag`, `product`, `transl_table`, `inference`, `codon_start`, `partial`, `pseudo`, `note`, `Dbxref`); every protein has the product `hypothetical protein` and an `inference` of `ab initio prediction:AUGUSTUS:<version>` (or GeneMark);
--   assigns locus tags `PREFIX_000010`, `PREFIX_000020`, ... in genome order, on each gene and all its parts;
+-   leaves out complete CDS shorter than 25 amino acids unless their transcript has hint support in `gene_support.tsv` (at least one intron or exon supported). ENA accepts such short CDS only with evidence; the ones kept carry the `inference` above. Partial CDS are not affected;
+-   assigns locus tags `PREFIX_000010`, `PREFIX_000020`, ... in genome order, on each gene and all its parts (numbering set by `ena_locus_tag_start`, `ena_locus_tag_step` and `ena_locus_tag_digits`, see above);
 -   drops `start_codon`, `stop_codon` and `intron` rows, and includes the stop codon in the CDS;
--   marks models without a start or stop codon in the genome as `partial`;
+-   marks models without a start or stop codon in the genome as `partial`, in biological orientation as the ENA GFF3 page specifies (`start` is the 5' end, on the minus strand the higher coordinate). ENA's validator gff3tools reads it this way from version 6.0.0 on; gff3tools 5.5.1, bundled with Webin-CLI 11.0.0, accepts the file but adds partial markers of its own on minus-strand partial CDS;
 -   names tRNAs `tRNA-Xxx` and leaves out features ENA rejects: tRNAs outside 50-150 bp, tRNAs inside a CDS, and rRNAs overlapping a CDS or another rRNA on the same strand. They are listed in `braker.ena.report.txt`.
+-   with `ena_assembly_report`, writes each sequence under its GenBank accession and stops if a sequence with features is missing from the assembly or differs in length from it (the annotation must be made on the submitted sequences);
+-   stops on coordinates below 1 and on features whose parent is on another sequence; turns round start > end and joins a value cut at an unencoded `;` back together, and counts both in the report;
+-   keeps `pseudo=true` from the input (and gene type `pseudogene`): such a CDS is written as `pseudo`, without `product` and `transl_table`.
+
+`scripts/gff3_to_ena.py` also converts GFF3 files that BRAKER did not write (standard library only, no BRAKER installation needed). It needs the GFF3 and the genome FASTA; `--assembly-report` checks the sequences against the submitted assembly. For such files it keeps `product` and `note` of the input CDS (or `product` of the mRNA) and uses `hypothetical protein` only where there is none, keeps `inference` and `experiment` of the input CDS (they count as evidence for complete CDS below 25 amino acids), and takes the program for `inference` from `--inference-program PROGRAM[:VERSION]` when the source column is `.`:
+
+```bash
+python3 scripts/gff3_to_ena.py --gff3 annotation.gff3 --genome GCA_x_genomic.fna \
+    --locus-tag-prefix PREFIX --taxid 1234 --assembly-report GCA_x_assembly_report.txt \
+    --locus-tag-start 1 --locus-tag-step 1 --locus-tag-digits 5 \
+    --inference-program PROGRAM:VERSION -o annotation.ena.gff3 --report annotation.ena.report.txt
+```
+
+Without `--gene-support`, complete CDS below 25 amino acids that carry no `inference` or `experiment` of their own are left out.
 
 Submission is done by you:
 
 1. Register the locus_tag prefix with ENA.
 2. Submit the assembly first (Webin-CLI `-context genome`); the annotation refers to its sequences.
-3. Write a manifest with `ANALYSIS_TYPE DECOUPLED_ANNOTATION`, `PRIMARY_ID` set to the assembly's GCA accession, and `GFF3` set to `braker.ena.gff3`.
+3. Write a manifest with `ANALYSIS_TYPE DECOUPLED_ANNOTATION`, `PRIMARY_ID` set to the assembly's GCA accession (the `assembly_accession` line of `braker.ena.report.txt` when `ena_assembly_report` is set), and `GFF3` set to `braker.ena.gff3`.
 4. Run `webin-cli -context annotation` with `-validate` first, then with `-submit`.
 
 Format details: https://ena-docs.readthedocs.io/en/latest/submit/gff3.html
