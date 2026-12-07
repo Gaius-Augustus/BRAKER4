@@ -82,6 +82,7 @@ _env_overrides = {
     'BRAKER4_MASKING_TOOL':                   ('PARAMS', 'masking_tool'),
     'BRAKER4_RNASEQ_ALIGNER':                 ('PARAMS', 'rnaseq_aligner'),
     'BRAKER4_MIN_INTRON_LEN':                 ('PARAMS', 'min_intron_len'),
+    'BRAKER4_MAX_INTRON_LEN':                 ('PARAMS', 'max_intron_len'),
     'BRAKER4_USE_MINISPLICE':                 ('PARAMS', 'use_minisplice'),
     'BRAKER4_USE_VARUS':                      ('PARAMS', 'use_varus'),
     'BRAKER4_VARUS_LOGAN':                    ('PARAMS', 'varus_logan'),
@@ -466,6 +467,37 @@ else:
             f"default), got {config['min_intron_len']}"
         )
 
+# Longest intron, for every tool that aligns RNA-Seq reads or turns the
+# alignments into intron hints: rustar (--alignIntronMax and
+# --alignMatesGapMax), HISAT2 (--max-intronlen), bam2hints (--maxintronlen,
+# also inside GeneMark-ETP) and, when set, pyVARUS (varus run
+# --max-intron-len, pyVARUS >= 2.3.0). Empty: 500,000, HISAT2's own limit.
+# At least 20 and greater than min_intron_len. max_intron_len_set tells a
+# value from the config (or BRAKER4_MAX_INTRON_LEN) from the default.
+MAX_INTRON_LEN_DEFAULT = 500000
+_max_intron_len = config_parser.get('PARAMS', 'max_intron_len', fallback='').strip()
+config['max_intron_len_set'] = _max_intron_len != ''
+if _max_intron_len == '':
+    config['max_intron_len'] = MAX_INTRON_LEN_DEFAULT
+else:
+    try:
+        config['max_intron_len'] = int(_max_intron_len)
+    except ValueError:
+        raise ValueError(
+            f"max_intron_len must be an integer of at least 20 or empty (default "
+            f"{MAX_INTRON_LEN_DEFAULT}), got '{_max_intron_len}'"
+        )
+    if config['max_intron_len'] < 20:
+        raise ValueError(
+            f"max_intron_len must be at least 20 (or empty: {MAX_INTRON_LEN_DEFAULT}, the "
+            f"default), got {config['max_intron_len']}"
+        )
+if config['min_intron_len'] is not None and config['max_intron_len'] <= config['min_intron_len']:
+    raise ValueError(
+        f"max_intron_len ({config['max_intron_len']}) must be greater than "
+        f"min_intron_len ({config['min_intron_len']})"
+    )
+
 config['use_minisplice'] = config_parser.getboolean(
     'PARAMS', 'use_minisplice', fallback=False
 )
@@ -665,6 +697,21 @@ for sample in SAMPLES:
     if types.get('has_reference_gtf'):
         GLOBAL_DATA_TYPES['has_reference_gtf'] = True
 
+# rustar with the default max_intron_len: it searches every read in a window
+# of 500,000 bp. On compact genomes such long introns are spurious, and with
+# 20,000 rustar aligned 10 to 24 times faster on two chromosome-level ciliate
+# genomes (README, max_intron_len). Main process only, not in add-on mode.
+if (config['rnaseq_aligner'] == 'rustar' and not config['max_intron_len_set']
+        and not _is_job_step and not config['addon']
+        and (GLOBAL_DATA_TYPES['has_sra'] or GLOBAL_DATA_TYPES['has_fastq']
+             or GLOBAL_DATA_TYPES['has_varus'])):
+    print(f"WARNING: rnaseq_aligner = rustar with max_intron_len at its default of "
+          f"{MAX_INTRON_LEN_DEFAULT:,} bp. For a compact genome (fungi, green algae, "
+          "diatoms, ciliates), set max_intron_len to the longest intron you expect, "
+          "for example 20000: on chromosome-level genomes rustar aligned 10 to 24 times "
+          "faster with 20,000 than with its own limit of 589,824 bp, and found the same "
+          "short introns.", file=sys.stderr)
+
 # min_intron_len below 20: HISAT2 cannot align such introns (it refuses
 # --min-intronlen below 20), so the reads BRAKER4 or pyVARUS align must go
 # through rustar. Pre-aligned BAM files are taken as they are.
@@ -728,6 +775,8 @@ else:
         print("  ✓ BAM sorting and validation")
     if config['min_intron_len'] is not None:
         print(f"  ✓ short introns from {config['min_intron_len']} bp (min_intron_len)")
+    if config['max_intron_len_set']:
+        print(f"  ✓ introns up to {config['max_intron_len']:,} bp (max_intron_len)")
     if 'et' in _MODES:
         print("  ✓ RNA-Seq hints generation (bam2hints)")
         print("  ✓ GeneMark-ET training")

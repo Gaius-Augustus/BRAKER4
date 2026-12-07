@@ -89,6 +89,15 @@ rnaseq_aligner = hisat2
 ; (README, min_intron_len). Below 20 only with rnaseq_aligner = rustar or
 ; with BAM files. Empty (default): as before.
 ; min_intron_len = 20
+; Longest intron in bp, for rustar (--alignIntronMax, --alignMatesGapMax),
+; HISAT2 (--max-intronlen), bam2hints (--maxintronlen, also inside
+; GeneMark-ETP) and, when set, pyVARUS (>= 2.3.0, --max-intron-len). At
+; least 20 and greater than min_intron_len. Empty (default): 500000, the
+; limit of HISAT2. For compact genomes (fungi, green algae, diatoms,
+; ciliates) set the longest intron you expect, for example 20000: fewer
+; spurious intron hints, and rustar aligns 10 to 24 times faster on
+; chromosome-level genomes (README, max_intron_len).
+; max_intron_len = 20000
 ; Set to 1 to skip AUGUSTUS parameter optimization (saves time on large genomes).
 skip_optimize_augustus = 0
 ; Set to 1 to disable single-exon training-gene downsampling.
