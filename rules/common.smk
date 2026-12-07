@@ -182,11 +182,13 @@ def mode_fallback_active(sample):
 _MODE_FINGERPRINT_KEYS = ("fallback_min_introns", "fungus", "min_contig",
                           "gm_max_intergenic", "translation_table",
                           "varus_fastq", "varus_max_batches", "rnaseq_aligner",
-                          "min_intron_len")
+                          "min_intron_len", "max_intron_len")
 # Settings added after the fingerprint existed: left out of it at their
 # default, so that the fingerprint of an older finished run stays the same.
+# max_intron_len: MAX_INTRON_LEN_DEFAULT of the Snakefile.
 _MODE_FINGERPRINT_DEFAULTS = {"varus_fastq": False, "varus_max_batches": 1000,
-                              "rnaseq_aligner": "hisat2", "min_intron_len": None}
+                              "rnaseq_aligner": "hisat2", "min_intron_len": None,
+                              "max_intron_len": 500000}
 # samples.csv columns added after the fingerprint existed: left out of it
 # when empty, so that adding the empty column keeps the old fingerprint.
 _MODE_FINGERPRINT_NEW_COLUMNS = ("fastq_single",)

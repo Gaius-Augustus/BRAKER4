@@ -85,10 +85,14 @@ rule run_genemark_etp_isoseq:
         # always 1 because validate_samples refuses other tables in ETP, IsoSeq
         # and dual mode.
         translation_table=config.get("translation_table", 1),
-        # [PARAMS] min_intron_len: bam2hints inside gmetp.pl with
-        # --minintronlen (wrapper in the shadow tree)
-        shadow_opts=(f"--bam2hints-minintronlen {config['min_intron_len']}"
-                     if config.get("min_intron_len") else ""),
+        # [PARAMS] min_intron_len and max_intron_len: bam2hints inside
+        # gmetp.pl with --minintronlen and --maxintronlen (wrapper in the
+        # shadow tree)
+        shadow_opts=((f"--bam2hints-minintronlen {config['min_intron_len']} "
+                      if config.get("min_intron_len") else "")
+                     + f"--bam2hints-maxintronlen {config['max_intron_len']}"),
+        min_intron_len=config.get("min_intron_len") or "",
+        max_intron_len=config["max_intron_len"],
         tmp_root=TMP_ROOT
     container:
         BRAKER3_CONTAINER
@@ -201,8 +205,11 @@ YAMLEOF
         else
             GMETP=gmetp.pl
             echo "[WARNING] could not install the Spaln dispatcher fix (#98), using the container's ProtHint" >> {log}
-            if [ -n "{params.shadow_opts}" ]; then
+            if [ -n "{params.min_intron_len}" ]; then
                 echo "[WARNING] min_intron_len: GeneMark-ETP runs its own bam2hints, which ignores alignments with introns shorter than 32 bp" >> {log}
+            fi
+            if [ {params.max_intron_len} -ne 350000 ]; then
+                echo "[WARNING] max_intron_len: GeneMark-ETP runs its own bam2hints, which keeps alignments with introns up to 350,000 bp, not {params.max_intron_len}" >> {log}
             fi
         fi
 

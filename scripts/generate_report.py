@@ -361,7 +361,7 @@ def addon_methods_note(version, steps):
 
 
 def generate_methods_text(workdir, mode, mode_note="", min_intron_len="",
-                          previous=None, addon_note=""):
+                          previous=None, addon_note="", max_intron_len=""):
     """Generate a single cohesive methods paragraph from pipeline outputs.
 
     Instead of collecting per-rule text chunks, this function inspects
@@ -373,9 +373,14 @@ def generate_methods_text(workdir, mode, mode_note="", min_intron_len="",
     are gone. The text of the gene prediction steps is then taken from it,
     and so is every later part this run has no files for. addon_note is
     appended as the last sentence.
+
+    max_intron_len: [PARAMS] max_intron_len of this run (the default when
+    unset), named in the sentences on HISAT2, rustar and bam2hints; empty
+    leaves the limit out of them.
     """
     d = workdir
     parts = []
+    max_intron = int(max_intron_len) if str(max_intron_len).strip() else None
 
     def _count_unique_genes(gtf_path):
         """Count unique gene_id values — robust across GTF variants."""
@@ -445,9 +450,12 @@ def generate_methods_text(workdir, mode, mode_note="", min_intron_len="",
     # HISAT2 alignment
     has_hisat2 = "HISAT2" in recorded_tools or os.path.isdir(os.path.join(d, "hisat2_aligned"))
     if has_hisat2:
+        hisat2_limit = (f" and introns up to {max_intron:,} bp (--max-intronlen {max_intron})"
+                        if max_intron else "")
         parts.append(
             "Raw RNA-Seq reads were aligned to the genome using HISAT2 (Kim et al., 2019) "
-            "with the --dta flag for downstream transcript assembly compatibility. "
+            "with the --dta flag for downstream transcript assembly compatibility"
+            f"{hisat2_limit}. "
             "Alignments were sorted and indexed with SAMtools (Danecek et al., 2021)."
         )
 
@@ -461,11 +469,15 @@ def generate_methods_text(workdir, mode, mode_note="", min_intron_len="",
                 if len(fields) == 2 and fields[0] == "rustar-aligner":
                     rustar_version = f" {fields[1]}"
                     break
+        rustar_limit = (f" Introns and the gap between mates were limited to {max_intron:,} bp "
+                        f"(--alignIntronMax {max_intron} --alignMatesGapMax {max_intron})."
+                        if max_intron else "")
         parts.append(
             f"Raw RNA-Seq reads were aligned to the genome using rustar-aligner{rustar_version} "
             "(https://github.com/scverse/rustar-aligner), a reimplementation of "
             "STAR (Dobin et al., 2013), in two-pass mode (--twopassMode Basic) with "
-            "--outSAMstrandField intronMotif, which adds the XS strand tag to spliced reads. "
+            "--outSAMstrandField intronMotif, which adds the XS strand tag to spliced reads."
+            f"{rustar_limit} "
             "rustar-aligner sorted the alignments by coordinate; they were indexed "
             "with SAMtools (Danecek et al., 2021)."
         )
@@ -497,9 +509,12 @@ def generate_methods_text(workdir, mode, mode_note="", min_intron_len="",
     hints_file = os.path.join(d, "bam2hints.gff")
     if os.path.exists(hints_file):
         n_hints = sum(1 for _ in open(hints_file))
+        bam2hints_limit = (f", which discarded alignments with introns longer than "
+                           f"{max_intron:,} bp (--maxintronlen={max_intron})"
+                           if max_intron else "")
         parts.append(
             f"Spliced alignments were converted to {n_hints:,} intron hints "
-            "using bam2hints from AUGUSTUS (Stanke et al., 2008). "
+            f"using bam2hints from AUGUSTUS (Stanke et al., 2008){bam2hints_limit}. "
             "Strand orientation was determined and spurious introns filtered "
             "using filterIntronsFindStrand.pl based on canonical splice site dinucleotides."
         )
@@ -1797,6 +1812,10 @@ def main():
                              "automatic mode fallback changed the mode")
     parser.add_argument("--min-intron-len", default="",
                         help="[PARAMS] min_intron_len of this run; empty if unset")
+    parser.add_argument("--max-intron-len", default="",
+                        help="[PARAMS] max_intron_len of this run (the default "
+                             "when unset); empty leaves the limit out of the "
+                             "methods text")
     parser.add_argument("--previous-report", default="",
                         help="add-on mode: braker_report.html of the finished run. "
                              "When the intermediate files of the gene prediction "
@@ -1847,7 +1866,8 @@ def main():
     if args.addon_version is not None:
         addon_note = addon_methods_note(args.addon_version, args.addon_steps)
     methods_text = generate_methods_text(d, mode, mode_note, args.min_intron_len,
-                                         previous=previous, addon_note=addon_note)
+                                         previous=previous, addon_note=addon_note,
+                                         max_intron_len=args.max_intron_len)
 
     # Read citations accumulated by rules
     citations_text = read_file(os.path.join(d, "report_citations.txt"))
