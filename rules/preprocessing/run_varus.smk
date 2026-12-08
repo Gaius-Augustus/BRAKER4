@@ -26,7 +26,7 @@ WARNING when the option is missing). Left empty, pyVARUS keeps the limits
 of its aligners and of its Logan pre-screen; bam2hints applies
 max_intron_len to the VARUS BAM in any case.
 
-Container: gaiusaugustus/pyvarus:v2.2.1 (built from
+Container: gaiusaugustus/pyvarus:v2.3.0 (built from
 https://github.com/Gaius-Augustus/pyVARUS/tree/main/docker; BRAKER4 pins a
 version tag, bump it in Snakefile, rules/common.smk, config.ini.example and
 README.md together)

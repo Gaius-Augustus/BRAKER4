@@ -122,12 +122,12 @@ def test_container_defaults_agree():
     snake = re.search(r"'varus_image':\s*'([^']+)'", open(SNAKEFILE).read()).group(1)
     common = re.search(r'VARUS_CONTAINER = config.get\("varus_image", "([^"]+)"\)',
                        open(COMMON).read()).group(1)
-    assert snake == common == "docker://gaiusaugustus/pyvarus:v2.2.1"
+    assert snake == common == "docker://gaiusaugustus/pyvarus:v2.3.0"
     for path in ("README.md", "config.ini.example",
                  os.path.join("rules", "preprocessing", "run_varus.smk")):
         text = open(os.path.join(ROOT, path)).read()
-        assert "pyvarus:v2.1" not in text, path
-        assert "pyvarus:v2.2.1" in text, path
+        assert "pyvarus:v2.1" not in text and "pyvarus:v2.2" not in text, path
+        assert "pyvarus:v2.3.0" in text, path
 
 
 # ------------------------------------------------------------ rule options
