@@ -13,6 +13,14 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 WRAPPER = os.path.join(ROOT, "scripts", "run_varus_wrapper.sh")
 
 FAKE_VARUS = r"""#!/bin/bash
+# varus run --help: the options of the run subcommand; --max-intron-len
+# (pyVARUS >= 2.3.0) only with FAKE_MAX_INTRON=1
+if [ "$1" = run ] && [ "${2:-}" = --help ]; then
+  echo "varus $*" >> "$FAKE_DIR/help_calls.txt"
+  echo "usage: varus run [--min-intron-len N] [--aligner {hisat2,rustar}]"
+  [ "${FAKE_MAX_INTRON:-}" = 1 ] && echo "  --max-intron-len N    Longest intron, in bp"
+  exit 0
+fi
 echo "varus $*" >> "$FAKE_DIR/calls.txt"
 sub="$1"
 outdir=""
@@ -70,13 +78,14 @@ def env(tmp_path):
 
 
 def run(env, species, libs=(), max_batches="1000", use_logan="0",
-        extra_env=None, scratch=False, aligner="hisat2", min_intron_len=""):
+        extra_env=None, scratch=False, aligner="hisat2", min_intron_len="",
+        max_intron_len=""):
     work = env["work"]
     e = dict(env["env"], **(extra_env or {}))
     varus_dir = (work / ("scratch" if scratch else "out/varus"))
     cmd = ["bash", WRAPPER, str(varus_dir), "genome.fa", species, "2",
            "out/varus/varus.sorted.bam", "log.txt", use_logan, max_batches,
-           aligner, min_intron_len, *libs]
+           aligner, min_intron_len, max_intron_len, *libs]
     p = subprocess.run(cmd, cwd=work, env=e, capture_output=True, text=True)
     calls = env["fake"] / "calls.txt"
     lines = calls.read_text().splitlines() if calls.exists() else []
@@ -260,7 +269,7 @@ def test_default_aligner_call_unchanged(env, aligner):
     index_line, run_line = varus_index_line(lines), varus_run_line(lines)
     w = env["work"]
     assert "--aligner" not in index_line and "--aligner" not in run_line
-    assert "--min-intron-len" not in run_line
+    assert "--min-intron-len" not in run_line and "--max-intron-len" not in run_line
     assert f"--index {w}/out/varus/genome/hisatidx " in run_line
     assert "Building HISAT2 index" in log
     stats = (w / "out" / "varus" / "varus_stats.txt").read_text()
@@ -298,3 +307,43 @@ def test_unknown_aligner_refused(env):
     assert p.returncode == 1 and "aligner must be hisat2 or rustar" in p.stderr
     assert lines == []
 
+
+
+# ------------------------------------------------------------ max_intron_len
+
+@pytest.mark.parametrize("aligner", ["hisat2", "rustar"])
+def test_max_intron_len_passed_when_supported(env, aligner):
+    rustar = env["fake"] / "rustar-aligner"
+    rustar.write_text(FAKE_RUSTAR)
+    rustar.chmod(rustar.stat().st_mode | stat.S_IEXEC)
+    p, lines, log = run(env, "", ["a_R1.fastq.gz,a_R2.fastq.gz"], aligner=aligner,
+                        min_intron_len="25", max_intron_len="20000",
+                        extra_env={"FAKE_MAX_INTRON": "1"})
+    assert p.returncode == 0, p.stderr + log
+    run_line = varus_run_line(lines)
+    assert "--min-intron-len 25 --max-intron-len 20000" in run_line
+    # the libraries after the three intron and aligner arguments are still read
+    assert "--fastq" in run_line
+    assert "[INFO] Max intron length: 20000" in log and "WARNING" not in log
+    stats = (env["work"] / "out" / "varus" / "varus_stats.txt").read_text()
+    assert "Max intron length: 20000" in stats
+
+
+def test_max_intron_len_without_pyvarus_support(env):
+    p, lines, log = run(env, "", ["a_R1.fastq.gz,a_R2.fastq.gz"], max_intron_len="20000")
+    assert p.returncode == 0, p.stderr + log
+    run_line = varus_run_line(lines)
+    assert "--max-intron-len" not in run_line and "--fastq" in run_line
+    assert "[WARNING] max_intron_len = 20000 is not passed to pyVARUS" in log
+    assert "pyVARUS >= 2.3.0" in log
+    stats = (env["work"] / "out" / "varus" / "varus_stats.txt").read_text()
+    assert "Max intron length" not in stats
+
+
+def test_max_intron_len_empty_asks_nothing(env):
+    p, lines, log = run(env, "", ["a_R1.fastq.gz,a_R2.fastq.gz"],
+                        extra_env={"FAKE_MAX_INTRON": "1"})
+    assert p.returncode == 0, p.stderr + log
+    assert "--max-intron-len" not in varus_run_line(lines)
+    assert not (env["fake"] / "help_calls.txt").exists()
+    assert "[INFO] Max intron length: default" in log

@@ -9,6 +9,9 @@ Mirrors braker.pl's make_bam_file() function:
 - hisat2 --dta for spliced alignment
 - samtools sort for coordinate sorting
 
+Introns are aligned up to [PARAMS] max_intron_len bp (--max-intronlen;
+default 500,000, HISAT2's own limit).
+
 Input:
     - Genome FASTA (masked)
     - FASTQ files (paired or unpaired)
@@ -102,6 +105,8 @@ rule hisat2_align:
         r1=lambda wildcards: get_fastq_r1(wildcards.sample, wildcards.align_id) if wildcards.align_id in get_fastq_ids(wildcards.sample) else "",
         r2=lambda wildcards: get_fastq_r2(wildcards.sample, wildcards.align_id) if wildcards.align_id in get_fastq_ids(wildcards.sample) else "",
         index_prefix=lambda wildcards: f"output/{wildcards.sample}/hisat2/genome",
+        # [PARAMS] max_intron_len
+        max_intron=config["max_intron_len"],
         hisat2_threads=lambda wildcards, threads: max(1, threads // 2),
         sort_threads=lambda wildcards, threads: max(1, threads - threads // 2),
         tmp_root=TMP_ROOT
@@ -139,14 +144,14 @@ rule hisat2_align:
                 hisat2 -x {params.index_prefix} \
                     -1 {params.sra_dir}/{wildcards.align_id}_1.fastq \
                     -2 {params.sra_dir}/{wildcards.align_id}_2.fastq \
-                    --dta -p {params.hisat2_threads} \
+                    --dta --max-intronlen {params.max_intron} -p {params.hisat2_threads} \
                     2>> {log} | \
                     samtools sort -@ {params.sort_threads} -T "$SORT_TMP/sort" -o "$SORTED_BAM"
             elif [ -f "{params.sra_dir}/{wildcards.align_id}.fastq" ]; then
                 echo "Single-end SRA alignment" >> {log}
                 hisat2 -x {params.index_prefix} \
                     -U {params.sra_dir}/{wildcards.align_id}.fastq \
-                    --dta -p {params.hisat2_threads} \
+                    --dta --max-intronlen {params.max_intron} -p {params.hisat2_threads} \
                     2>> {log} | \
                     samtools sort -@ {params.sort_threads} -T "$SORT_TMP/sort" -o "$SORTED_BAM"
             else
@@ -160,7 +165,7 @@ rule hisat2_align:
             hisat2 -x {params.index_prefix} \
                 -1 {params.r1} \
                 -2 {params.r2} \
-                --dta -p {params.hisat2_threads} \
+                --dta --max-intronlen {params.max_intron} -p {params.hisat2_threads} \
                 2>> {log} | \
                 samtools sort -@ {params.sort_threads} -T "$SORT_TMP/sort" -o "$SORTED_BAM"
         fi
@@ -228,6 +233,8 @@ rule hisat2_align_single:
         "benchmarks/{sample}/hisat2_se/{align_id}.txt"
     params:
         index_prefix=lambda wildcards: f"output/{wildcards.sample}/hisat2/genome",
+        # [PARAMS] max_intron_len
+        max_intron=config["max_intron_len"],
         hisat2_threads=lambda wildcards, threads: max(1, threads // 2),
         sort_threads=lambda wildcards, threads: max(1, threads - threads // 2),
         tmp_root=TMP_ROOT
@@ -254,7 +261,7 @@ rule hisat2_align_single:
 
         hisat2 -x {params.index_prefix} \
             -U "{input.reads}" \
-            --dta -p {params.hisat2_threads} \
+            --dta --max-intronlen {params.max_intron} -p {params.hisat2_threads} \
             2>> {log} | \
             samtools sort -@ {params.sort_threads} -T "$SORT_TMP/sort" -o "$SORTED_BAM"
 

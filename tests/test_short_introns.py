@@ -122,12 +122,12 @@ def test_container_defaults_agree():
     snake = re.search(r"'varus_image':\s*'([^']+)'", open(SNAKEFILE).read()).group(1)
     common = re.search(r'VARUS_CONTAINER = config.get\("varus_image", "([^"]+)"\)',
                        open(COMMON).read()).group(1)
-    assert snake == common == "docker://gaiusaugustus/pyvarus:v2.2.1"
+    assert snake == common == "docker://gaiusaugustus/pyvarus:v2.3.0"
     for path in ("README.md", "config.ini.example",
                  os.path.join("rules", "preprocessing", "run_varus.smk")):
         text = open(os.path.join(ROOT, path)).read()
-        assert "pyvarus:v2.1" not in text, path
-        assert "pyvarus:v2.2.1" in text, path
+        assert "pyvarus:v2.1" not in text and "pyvarus:v2.2" not in text, path
+        assert "pyvarus:v2.3.0" in text, path
 
 
 # ------------------------------------------------------------ rule options
@@ -176,8 +176,10 @@ def test_hisat2_rules_unchanged():
 def test_etp_rules_pass_shadow_option(path):
     text = rule_file(*path)
     expr = _param_expr(text, "shadow_opts")
-    assert eval(expr, {"config": {"min_intron_len": 18}}) == "--bam2hints-minintronlen 18"
-    assert eval(expr, {"config": {}}) == ""
+    # max_intron_len always has a value (default 500000, test_max_intron_len.py)
+    assert eval(expr, {"config": {"min_intron_len": 18, "max_intron_len": 500000}}) == \
+        "--bam2hints-minintronlen 18 --bam2hints-maxintronlen 500000"
+    assert eval(expr, {"config": {"max_intron_len": 500000}}) == "--bam2hints-maxintronlen 500000"
     assert "make_prothint_shadow.sh {params.shadow_opts} $SHADOW_DIR" in text
     assert "introns shorter than 32 bp" in text
 
@@ -187,7 +189,8 @@ def test_varus_rule_passes_aligner_and_intron_length():
     assert "aligner=config.get('rnaseq_aligner', 'hisat2')" in text
     assert "min_intron_len=config.get('min_intron_len') or \"\"" in text
     assert re.search(r'\{params.max_batches\} \\\n\s+"\{params.aligner\}" \\\n\s+'
-                     r'"\{params.min_intron_len\}" \\\n\s+\{params.fastq_libs\}', text)
+                     r'"\{params.min_intron_len\}" \\\n\s+"\{params.max_intron_len\}" \\\n\s+'
+                     r'\{params.fastq_libs\}', text)
     assert "cite rustar" in text and "cite star" in text
 
 

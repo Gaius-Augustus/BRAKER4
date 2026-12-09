@@ -266,6 +266,7 @@ rule addon_collect:
         mode=lambda w: effective_mode_on_disk(w.sample),
         planned_mode=lambda w: get_braker_mode(w.sample),
         min_intron_len=config.get("min_intron_len") or "",
+        max_intron_len=config["max_intron_len"],
         pipeline_version=config['pipeline_version'],
         ncrna_rerun=bool(config.get('run_ncrna', False)),
         steps=lambda w: ", ".join(
@@ -431,6 +432,7 @@ rule addon_collect:
             --mode "{params.mode}" \
             --planned-mode "{params.planned_mode}" \
             --min-intron-len "{params.min_intron_len}" \
+            --max-intron-len "{params.max_intron_len}" \
             --addon-version "{params.pipeline_version}" \
             --addon-steps "{params.steps}" \
             $PREVIOUS_ARG

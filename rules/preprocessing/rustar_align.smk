@@ -14,6 +14,13 @@ With [PARAMS] min_intron_len below 21 (rustar's default --alignIntronMin),
 --alignIntronMin is set to it, so that shorter gaps are aligned as introns
 and not as deletions.
 
+--alignIntronMax and --alignMatesGapMax are set to [PARAMS] max_intron_len
+(default 500,000; rustar's own window is 589,824 bp). rustar searches every
+read in a window of that size, so a short limit makes it much faster: on
+200,000 read pairs of two chromosome-level ciliate genomes, 16 threads, one
+pass, 10 to 11 s (Stentor coeruleus) and 28 s (Paramecium bursaria) with
+20,000, against 242 s and 290 s with rustar's own window.
+
 pyVARUS samples (run_varus.smk) are aligned by pyVARUS with the same
 aligner.
 
@@ -171,6 +178,8 @@ rule rustar_align:
         intron_min=lambda wildcards: (f"--alignIntronMin {config['min_intron_len']}"
                                       if config.get("min_intron_len") and config["min_intron_len"] < 21
                                       else ""),
+        # [PARAMS] max_intron_len: longest intron and longest gap between mates
+        intron_max=config["max_intron_len"],
         tmp_root=TMP_ROOT
     threads: int(config['slurm_args']['cpus_per_task'])
     resources:
@@ -226,6 +235,7 @@ rule rustar_align:
             --twopassMode Basic \
             --outSAMtype BAM SortedByCoordinate \
             --outSAMstrandField intronMotif {params.intron_min} \
+            --alignIntronMax {params.intron_max} --alignMatesGapMax {params.intron_max} \
             --outBAMcompression 6 \
             --limitBAMsortRAM {params.sort_ram} \
             --outFileNamePrefix "$RUSTAR_TMP/" \

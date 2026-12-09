@@ -3,7 +3,7 @@
 #
 # Usage: run_varus_wrapper.sh <varus_dir> <genome> <species_name> <threads>
 #                             <output_bam> <log> <use_logan> <max_batches>
-#                             <aligner> <min_intron_len>
+#                             <aligner> <min_intron_len> <max_intron_len>
 #                             [R1.fq.gz,R2.fq.gz ...]
 #
 # species_name: "Genus species" for sampling from SRA; "" for no SRA sampling
@@ -14,6 +14,10 @@
 #               varus index/run --aligner, pyVARUS >= 2.2.0).
 # min_intron_len: empty (aligner's default) or N ([PARAMS] min_intron_len;
 #               varus run --min-intron-len, pyVARUS >= 2.2.0).
+# max_intron_len: empty (aligner's default) or N ([PARAMS] max_intron_len;
+#               varus run --max-intron-len, pyVARUS >= 2.3.0). Passed only
+#               when varus run --help lists the option; otherwise a WARNING
+#               goes to the log.
 # R1,R2:        local gzipped FASTQ libraries (*.fastq.gz or *.fq.gz) that
 #               pyVARUS samples from (varus run --fastq, pyVARUS >= 2.1.0).
 #               With a species name, SRA runs and local libraries compete
@@ -40,7 +44,8 @@ USE_LOGAN="${7:-0}"
 MAX_BATCHES="${8:-1000}"
 ALIGNER="${9:-hisat2}"
 MIN_INTRON_LEN="${10:-}"
-shift $(( $# < 10 ? $# : 10 ))
+MAX_INTRON_LEN="${11:-}"
+shift $(( $# < 11 ? $# : 11 ))
 FASTQ_LIBS=("$@")
 
 EMAIL="${NCBI_EMAIL-katharina.hoff@uni-greifswald.de}"
@@ -78,6 +83,7 @@ echo "[INFO] Out BAM:  $OUTPUT_BAM_ABS"   >> "$LOGFILE_ABS"
 echo "[INFO] Logan:    $USE_LOGAN"        >> "$LOGFILE_ABS"
 echo "[INFO] Aligner:  $ALIGNER"          >> "$LOGFILE_ABS"
 echo "[INFO] Min intron length: ${MIN_INTRON_LEN:-default}" >> "$LOGFILE_ABS"
+echo "[INFO] Max intron length: ${MAX_INTRON_LEN:-default}" >> "$LOGFILE_ABS"
 
 # HISAT2 (default): nothing is passed, as before. rustar has its own index
 # (a directory, rustaridx).
@@ -91,6 +97,23 @@ if [ "$ALIGNER" = "rustar" ]; then
 fi
 INTRON_ARGS=()
 [ -z "$MIN_INTRON_LEN" ] || INTRON_ARGS=(--min-intron-len "$MIN_INTRON_LEN")
+# --max-intron-len exists from pyVARUS 2.3.0 on; an older pyVARUS aligns
+# with the limit of its aligner.
+if [ -n "$MAX_INTRON_LEN" ]; then
+    VARUS_RUN_HELP=$(varus run --help 2>&1 || true)
+    case "$VARUS_RUN_HELP" in
+        *--max-intron-len*)
+            INTRON_ARGS+=(--max-intron-len "$MAX_INTRON_LEN")
+            ;;
+        *)
+            echo "[WARNING] max_intron_len = $MAX_INTRON_LEN is not passed to pyVARUS: its" \
+                 "varus run has no --max-intron-len (pyVARUS >= 2.3.0). $ALIGNER_NAME aligns" \
+                 "with its own limit (HISAT2 500,000 bp, rustar 589,824 bp); bam2hints" \
+                 "still discards longer introns of the VARUS BAM." >> "$LOGFILE_ABS"
+            MAX_INTRON_LEN=""
+            ;;
+    esac
+fi
 
 LOGAN_ARGS=()
 [[ "$USE_LOGAN" == "1" ]] || LOGAN_ARGS=(--no-logan)
@@ -221,6 +244,9 @@ TOTAL_READS=$(samtools view -c "$SORTED_BAM" 2>/dev/null || echo 0)
     fi
     if [ -n "$MIN_INTRON_LEN" ]; then
         echo "Min intron length: $MIN_INTRON_LEN"
+    fi
+    if [ -n "$MAX_INTRON_LEN" ]; then
+        echo "Max intron length: $MAX_INTRON_LEN"
     fi
     echo "Total reads in BAM: $TOTAL_READS"
 } > "$(dirname "$OUTPUT_BAM_ABS")/varus_stats.txt"

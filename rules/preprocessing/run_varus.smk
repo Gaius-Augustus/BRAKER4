@@ -20,7 +20,13 @@ varus_max_batches bounds the number of batches (50,000 read pairs each).
 genome base while it inserts known junctions into its index; the rule
 logs a WARNING when [SLURM_ARGS] mem_of_node is below that estimate.
 
-Container: gaiusaugustus/pyvarus:v2.2.1 (built from
+[PARAMS] max_intron_len goes to varus run --max-intron-len only when it is
+set (pyVARUS >= 2.3.0; the wrapper asks varus run --help and logs a
+WARNING when the option is missing). Left empty, pyVARUS keeps the limits
+of its aligners and of its Logan pre-screen; bam2hints applies
+max_intron_len to the VARUS BAM in any case.
+
+Container: gaiusaugustus/pyvarus:v2.3.0 (built from
 https://github.com/Gaius-Augustus/pyVARUS/tree/main/docker; BRAKER4 pins a
 version tag, bump it in Snakefile, rules/common.smk, config.ini.example and
 README.md together)
@@ -72,6 +78,7 @@ rule run_varus:
         use_logan=1 if config.get('varus_logan', False) else 0,
         aligner=config.get('rnaseq_aligner', 'hisat2'),
         min_intron_len=config.get('min_intron_len') or "",
+        max_intron_len=config['max_intron_len'] if config.get('max_intron_len_set') else "",
         wrapper=os.path.join(script_dir, "run_varus_wrapper.sh"),
         tmp_root=TMP_ROOT
     threads: int(config['slurm_args']['cpus_per_task'])
@@ -120,6 +127,7 @@ rule run_varus:
             {params.max_batches} \
             "{params.aligner}" \
             "{params.min_intron_len}" \
+            "{params.max_intron_len}" \
             {params.fastq_libs}
 
         copy_back "$outDir" "$finalDir" Coverage.csv RunStatistics.csv introns.gff \
