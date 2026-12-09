@@ -134,6 +134,11 @@ run_ncrna = 0
 ; Set to 1 to keep only tRNAs that pass tRNAscan-SE's EukHighConfidenceFilter
 ; (removes pseudogenes and tRNA-derived SINEs; recommended for vertebrates).
 trnascan_high_confidence_filter = 0
+; Infernal cmscan (run_ncrna = 1) runs one job per chunk of whole sequences:
+; genome size / cmscan_chunk_size chunks, rounded up, at most cmscan_max_chunks.
+; A genome up to cmscan_chunk_size bp is searched in one job.
+cmscan_chunk_size = 250000000
+cmscan_max_chunks = 50
 ; Set to 0 to disable the rescue of dropped BUSCO genes after TSEBRA merge.
 run_best_by_compleasm = 1
 ; Repeat masking engine: "repeatmasker" (default) or "red" (faster, less detailed).

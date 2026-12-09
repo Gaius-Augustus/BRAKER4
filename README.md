@@ -565,6 +565,8 @@ augustus_chunksize = 3000000        # genome chunk size (bp) for parallel AUGUST
 augustus_overlap = 500000           # overlap (bp) between adjacent AUGUSTUS chunks
 run_ncrna = 0                       # set to 1 to annotate ncRNAs (tRNA, snoRNA, miRNA, lncRNA)
 trnascan_high_confidence_filter = 0 # set to 1 to keep only EukHighConfidenceFilter-passing tRNAs (run_ncrna = 1)
+cmscan_chunk_size = 250000000       # Infernal cmscan: target bp per parallel job; smaller genomes run in one job (run_ncrna = 1)
+cmscan_max_chunks = 50              # Infernal cmscan: at most this many parallel jobs per sample (run_ncrna = 1)
 run_best_by_compleasm = 1           # rescue dropped BUSCO genes after TSEBRA merge (set to 0 to disable)
 masking_tool = repeatmasker          # repeat masking engine: "repeatmasker" (default) or "red" (much faster)
 use_minisplice = 0                  # set to 1 to score splice sites with minisplice before minimap2 (IsoSeq only)
@@ -1254,6 +1256,8 @@ When `run_ncrna = 0` (the default), no ncRNA annotation is performed and only th
 rfam_cm = /path/to/Rfam.cm
 rfam_clanin = /path/to/Rfam.clanin
 ```
+
+**Large genomes.** cmscan is the slowest ncRNA step, and on repeat-rich genomes it is very slow: on the human genome it searches about 37 Mb per hour on 48 cores, because the Alu copies of 7SL RNA pass the filters of the Rfam family Metazoa_SRP (other genomes of 1 to 3 Gb: 100 to 150 Mb per hour). One cmscan job over a whole human genome would need about 90 hours. BRAKER4 therefore splits the search into chunks of whole sequences and runs one job (`run_cmscan`) per chunk, so the chunks run on several nodes at once. The number of chunks is the size of the genome file divided by `cmscan_chunk_size` (default 250,000,000 bp), rounded up, and at most `cmscan_max_chunks` (default 50); a genome up to `cmscan_chunk_size` is searched in one job. The human genome gives 13 chunks of about 7 hours each. Sequences are never cut, so a chunk is at least as long as its longest sequence, and the plan log (`logs/{sample_name}/ncrna/cmscan_chunks.log`) warns when one sequence is longer than four times `cmscan_chunk_size`. cmscan searches every sequence on its own, so the merged `ncrna/infernal.tblout` has the same hits as one search over the whole genome. Both settings can also be set with the environment variables `BRAKER4_CMSCAN_CHUNK_SIZE` and `BRAKER4_CMSCAN_MAX_CHUNKS`; they also apply in add-on mode.
 
 For backward compatibility, BRAKER4 also accepts `rfam_path = /path/to/rfam` if that directory contains both files. The Snakemake `run_cmscan` rule indexes `Rfam.cm` with `cmpress` inside the Infernal container on first use. To download the Rfam files automatically into `shared_data/rfam/` (the default location), run `bash test_data/download_test_data.sh` before starting the pipeline. The script fetches Rfam 15.1, which matches the family-type table `scripts/rfam_family_types.tsv` used to assign ncRNA types and `gene_biotype`. Other Rfam releases also work, but hits to families missing from that table get no type.
 

@@ -78,6 +78,8 @@ _env_overrides = {
     'BRAKER4_ALLOW_HINTED_SPLICESITES':       ('PARAMS', 'allow_hinted_splicesites'),
     'BRAKER4_RUN_NCRNA':                      ('PARAMS', 'run_ncrna'),
     'BRAKER4_TRNASCAN_HIGH_CONFIDENCE_FILTER': ('PARAMS', 'trnascan_high_confidence_filter'),
+    'BRAKER4_CMSCAN_CHUNK_SIZE':              ('PARAMS', 'cmscan_chunk_size'),
+    'BRAKER4_CMSCAN_MAX_CHUNKS':              ('PARAMS', 'cmscan_max_chunks'),
     'BRAKER4_RUN_BEST_BY_COMPLEASM':          ('PARAMS', 'run_best_by_compleasm'),
     'BRAKER4_MASKING_TOOL':                   ('PARAMS', 'masking_tool'),
     'BRAKER4_RNASEQ_ALIGNER':                 ('PARAMS', 'rnaseq_aligner'),
@@ -418,6 +420,20 @@ config['run_ncrna'] = config_parser.getboolean(
 config['trnascan_high_confidence_filter'] = config_parser.getboolean(
     'PARAMS', 'trnascan_high_confidence_filter', fallback=False
 )
+
+# Infernal cmscan runs in chunks of whole sequences, one SLURM job per chunk
+# (rules/ncrna/run_infernal.smk). Number of chunks: genome file size divided
+# by cmscan_chunk_size, rounded up, at most cmscan_max_chunks. A genome up to
+# cmscan_chunk_size bp is searched in one job. Only used when run_ncrna = 1.
+config['cmscan_chunk_size'] = config_parser.getint(
+    'PARAMS', 'cmscan_chunk_size', fallback=250000000
+)
+config['cmscan_max_chunks'] = config_parser.getint(
+    'PARAMS', 'cmscan_max_chunks', fallback=50
+)
+for _key in ('cmscan_chunk_size', 'cmscan_max_chunks'):
+    if config[_key] < 1:
+        raise ValueError(f"{_key} must be a positive integer, got {config[_key]}")
 
 config['run_best_by_compleasm'] = config_parser.getboolean(
     'PARAMS', 'run_best_by_compleasm', fallback=True
