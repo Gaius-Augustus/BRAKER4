@@ -20,8 +20,29 @@ transcripts: the outputs are then empty but for a comment line that says so
 (also in the log), as when no candidate is without coding potential. Every
 other FEELnc error fails the job.
 
+fasta_ushuffle, which shuffles the BRAKER mRNAs for FEELnc_codpot.pl
+--mode=shuffle, accepts A, C, G, T and N only (either case) and stops on
+IUPAC codes ('Invalid input file, expecting nucleotide sequence line'; the
+A. thaliana TAIR10 assembly has a few). When the genome has any other
+letter, FEELnc_codpot.pl reads a copy of it in the work dir with every such
+letter as N: same lengths and coordinates, output/<sample>/genome.fa and all
+other steps unchanged. The number of letters replaced is in the log.
+
 Container: quay.io/biocontainers/feelnc:0.2--pl526_0
 """
+
+import math
+
+
+def _feelnc_scratch_gb(wildcards):
+    """Scratch space for FEELnc: 10 GB for its work files plus the size of
+    the genome (in samples.csv, read when the Snakefile is read: the busybox
+    FEELnc container has no stat) for the A/C/G/T/N copy of the genome."""
+    try:
+        size = os.path.getsize(get_raw_genome(wildcards.sample))
+    except (OSError, TypeError, ValueError):
+        return 10
+    return 10 + math.ceil(size / 1e9)
 
 
 def _get_feelnc_stringtie_gtf(wildcards):
@@ -45,9 +66,9 @@ rule run_feelnc:
     Scratch: the FEELnc work dir (filtered candidates, codpot_out/) is a
     private directory on the node-local disk (scripts/tmp_dir.sh, [paths]
     tmp_dir); the outputs are written to their run-dir paths directly.
-    NEED 10 GB (fixed: the busybox FEELnc container has no stat for
-    need_gb); with less free the job works in
-    output/<sample>/ncrna/feelnc_work as before. In the FEELnc image
+    NEED 10 GB plus the size of the genome (_feelnc_scratch_gb: the busybox
+    FEELnc container has no stat for need_gb); with less free the job works
+    in output/<sample>/ncrna/feelnc_work as before. In the FEELnc image
     /var/tmp is a symlink to /tmp, so Singularity's /var/tmp bind shadows
     /tmp: with tmp_dir empty and no $TMPDIR the scratch directory (and the
     free-space check) is on the host's /var/tmp.
@@ -70,7 +91,8 @@ rule run_feelnc:
         runtime=int(config['slurm_args']['max_runtime'])
     params:
         workdir=lambda wildcards: f"output/{wildcards.sample}/ncrna/feelnc_work",
-        tmp_root=TMP_ROOT
+        tmp_root=TMP_ROOT,
+        need_gb=_feelnc_scratch_gb
     container:
         FEELNC_CONTAINER
     shell:
@@ -91,7 +113,7 @@ rule run_feelnc:
         echo "[INFO] Reference mRNA: $BRAKER_ABS" >> {log}
 
         # FEELnc's work dir goes to the node-local disk
-        scratch_dir outDir "feelnc_{wildcards.sample}" "{params.tmp_root}" 10 \
+        scratch_dir outDir "feelnc_{wildcards.sample}" "{params.tmp_root}" {params.need_gb} \
             "$WORKDIR/{params.workdir}" 2>> {log}
         trap 'rm -rf -- "$SCRATCH"' EXIT
         cd "$outDir"
@@ -152,14 +174,27 @@ rule run_feelnc:
             # Step 2: coding potential; a random forest trained on the BRAKER
             # mRNAs and shuffled copies of them keeps the candidates without
             echo "[INFO] Step 2: FEELnc_codpot.pl..." >> "$LOG_ABS"
+            # fasta_ushuffle (--mode=shuffle) stops on letters other than
+            # A, C, G, T, N (IUPAC codes): codpot then reads a copy of the
+            # genome with those as N (same lengths, a trailing CR dropped)
+            CODPOT_GENOME=$GENOME_ABS
+            if awk '!/^>/ {{ sub(/\r$/, ""); if (/[^ACGTNacgtn]/) {{ found = 1; exit }} }}
+                    END {{ exit !found }}' "$GENOME_ABS"; then
+                n_iupac=$(awk '/^>/ {{ print > "genome_acgtn.fa"; next }}
+                    {{ sub(/\r$/, ""); n += gsub(/[^ACGTNacgtn]/, "N"); print > "genome_acgtn.fa" }}
+                    END {{ print n + 0 }}' "$GENOME_ABS")
+                CODPOT_GENOME=$(readlink -f genome_acgtn.fa)
+                echo "[INFO] Genome has $n_iupac letter(s) other than A, C, G, T, N (IUPAC codes); FEELnc_codpot.pl reads a copy with these as N (fasta_ushuffle accepts A, C, G, T, N only)" >> "$LOG_ABS"
+            fi
             FEELnc_codpot.pl \
                 -i candidate_lncrna.gtf \
                 -a $BRAKER_ABS \
-                -g $GENOME_ABS \
+                -g $CODPOT_GENOME \
                 --mode=shuffle \
                 --outdir=codpot_out \
                 -p {threads} \
                 >> "$LOG_ABS" 2>&1
+            rm -f genome_acgtn.fa genome_acgtn.fa.index
             LNC=codpot_out/candidate_lncrna.gtf.lncRNA.gtf
             if [ ! -f "$LNC" ]; then
                 echo "[ERROR] FEELnc_codpot.pl exited 0 but did not write $LNC" >> "$LOG_ABS"
