@@ -12,11 +12,11 @@ rules/common.smk):
   GeneMark-ETP run)
 
 Authors: Henning Krall, Katharina J. Hoff
-Version: 0.8.12-beta
+Version: 1.0.0
 """
 
 __author__ = "Henning Krall,Katharina J. Hoff"
-__version__ = "0.8.12-beta"
+__version__ = "1.0.0"
 
 import pandas as pd
 import configparser
