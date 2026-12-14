@@ -71,6 +71,7 @@ _env_overrides = {
     'BRAKER4_AUTO_MODE_FALLBACK':             ('PARAMS', 'auto_mode_fallback'),
     'BRAKER4_FALLBACK_MIN_INTRONS':           ('PARAMS', 'fallback_min_introns'),
     'BRAKER4_TRANSLATION_TABLE':              ('PARAMS', 'translation_table'),
+    'BRAKER4_MIN_PROTEIN_LENGTH':             ('PARAMS', 'min_protein_length'),
     'BRAKER4_ENA_LOCUS_TAG_START':            ('PARAMS', 'ena_locus_tag_start'),
     'BRAKER4_ENA_LOCUS_TAG_STEP':             ('PARAMS', 'ena_locus_tag_step'),
     'BRAKER4_ENA_LOCUS_TAG_DIGITS':           ('PARAMS', 'ena_locus_tag_digits'),
@@ -343,6 +344,17 @@ config['fallback_min_introns'] = config_parser.getint(
 config['translation_table'] = config_parser.getint(
     'PARAMS', 'translation_table', fallback=1
 )
+
+# Shortest protein (amino acids) kept in braker.gtf (scripts/normalize_gtf.py,
+# rule normalize_cds); 0 keeps all. GeneMark.hmm3 writes degenerate models
+# (a 1 bp CDS, or a start codon exon plus a 6 bp exon) that TSEBRA passes on.
+config['min_protein_length'] = config_parser.getint(
+    'PARAMS', 'min_protein_length', fallback=10
+)
+if config['min_protein_length'] < 0:
+    raise ValueError(
+        f"min_protein_length must be >= 0, got {config['min_protein_length']}"
+    )
 
 # Numbering of the locus tags in the ENA GFF3 export (samples with
 # ena_locus_tag_prefix): PREFIX_<number>, numbers from start in steps of step,

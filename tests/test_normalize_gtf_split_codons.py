@@ -48,7 +48,7 @@ def _run(tmp_path, genome, gtf):
     g.write_text("".join(f">{k}\n{v}\n" for k, v in genome.items()))
     inp.write_text(gtf)
     subprocess.run([sys.executable, SCRIPT, "-g", str(g), "-f", str(inp),
-                    "-o", str(out), "-l", str(log)],
+                    "-o", str(out), "-l", str(log), "-m", "0"],   # models of a few codons
                    capture_output=True, text=True, check=True)
     rows = [line.split("\t") for line in out.read_text().splitlines() if line]
     return rows, log.read_text()

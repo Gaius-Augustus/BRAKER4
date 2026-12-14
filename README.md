@@ -557,6 +557,7 @@ use_compleasm_hints = 1             # 0 to keep BUSCO CDSpart hints out of AUGUS
 skip_busco = 0                      # set to 1 to skip the (slow) full BUSCO pipeline
 run_omark = 0                       # set to 1 to run OMArk (requires LUCA.h5 database, ~8.8 GB)
 translation_table = 1               # genetic code table (1=standard, 6=ciliate); only ES/ET/EP modes
+min_protein_length = 10             # remove transcripts whose protein is shorter than this (aa) from braker.gtf; 0 keeps all
 ena_locus_tag_start = 10            # ENA export: number of the first locus tag
 ena_locus_tag_step = 10             # ENA export: step between locus tag numbers
 ena_locus_tag_digits = 0            # ENA export: digits of the locus tag number (0 = as many as needed, at least 6)
@@ -1240,6 +1241,12 @@ This option is passed to GeneMark (`--gcode`) and AUGUSTUS (`translation_table` 
 **Only 1 and 6 are accepted.** The underlying `gmes_petap.pl` inside the BRAKER container hard-rejects any genetic code other than 1, 6 and 29. Table 29 (Mesodinium nuclear code) is not accepted either, because AUGUSTUS does not implement it: it implements tables up to 24 and uses table 1 for any higher number without an error. Passing a different value (10, 12, 25, 26, 27, 28, 29, 30, 31, or anything else) will cause BRAKER4 to exit at config-parse time with a clear explanation. This is more restrictive than braker.pl's nominal acceptance list, but it matches what `gmes_petap.pl` and AUGUSTUS can actually run.
 
 **Important:** Alternative translation tables are only supported in **ES**, **ET**, and **EP** modes. GeneMark-ETP has no genetic code option, and the GeneMarkS-T it runs on the assembled transcripts (`gmst.pl`) supports codes 1, 4 and 11 only; both always use the standard code. The pipeline therefore exits with an error if `translation_table` is set to a non-standard value with ETP, IsoSeq, or dual mode input data.
+
+### min_protein_length
+
+Shortest protein, in amino acids, that a transcript of `braker.gtf` may encode. Default is `10`. The last step before `braker.gtf` (rule `normalize_cds`, `scripts/normalize_gtf.py`) removes every transcript whose CDS, after the stop codon is trimmed, holds fewer whole codons, and a gene left without transcripts. Other transcripts of the same gene stay. Each removal is listed with a `SHORT` line in `output/<sample>/normalize_cds.log`. `0` keeps all transcripts.
+
+The filter is for degenerate models, almost all of them from GeneMark (source `GeneMark.hmm3`), which TSEBRA passes on: for example a single exon with a CDS of 1 bp, or a start codon exon, an intron and a 6 bp exon. In the 88 gene sets of the BRAKER4 paper, 774 of 3.3 million transcripts (0.02%) were shorter than 10 aa; gffcompare does not even load some of them. GeneMarkS-T predicts no protein shorter than 30 aa, and the ENA export leaves out complete CDS shorter than 25 aa without hint support (see [ENA GFF3 export](#ena-gff3-export-for-decoupled-annotation-submission)) whatever this setting is. The value can also be set with the environment variable `BRAKER4_MIN_PROTEIN_LENGTH`.
 
 ### ena_locus_tag_start, ena_locus_tag_step and ena_locus_tag_digits
 

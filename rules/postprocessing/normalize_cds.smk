@@ -13,6 +13,10 @@ Fixes BRAKER issues:
 - #751: start and stop codons are read across introns; a split stop codon is
   trimmed from the CDS and written as one stop_codon line per part (a split
   start codon likewise gets one start_codon line per part)
+- Transcripts whose protein is shorter than [PARAMS] min_protein_length amino
+  acids (default 10; 0 keeps all) are removed, a gene left without
+  transcripts too: degenerate models, mostly GeneMark.hmm3 (e.g. a 1 bp CDS,
+  or a start codon exon and a 6 bp exon)
 
 This rule runs after filter_internal_stop_codons and produces the final braker.gtf.
 Genes with broken structures after stop codon trimming are discarded entirely.
@@ -39,7 +43,8 @@ rule normalize_cds:
     params:
         script=os.path.join(script_dir, "normalize_gtf.py"),
         check=os.path.join(script_dir, "check_gtf_loci.py"),
-        translation_table=config.get("translation_table", 1)
+        translation_table=config.get("translation_table", 1),
+        min_protein_length=config.get("min_protein_length", 10)
     threads: 1
     resources:
         mem_mb=mem_single_thread,
@@ -57,6 +62,7 @@ rule normalize_cds:
             -o {output.gtf} \
             -l {output.log_file} \
             -t {params.translation_table} \
+            -m {params.min_protein_length} \
             2> {log}
 
         # Every gene and transcript on one sequence and strand, spans consistent (#62)

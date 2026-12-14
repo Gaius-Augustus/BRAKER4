@@ -121,6 +121,9 @@ skip_busco = 0
 run_omark = 0
 ; Genetic code table: 1 = standard, 6 = ciliate (TGA is the only stop codon). Other tables are refused; 6 works in ES/ET/EP mode only.
 translation_table = 1
+; Remove transcripts whose protein is shorter than this many amino acids from
+; braker.gtf (degenerate GeneMark models, e.g. a 1 bp CDS); 0 keeps all.
+min_protein_length = 10
 ; Locus tags in the ENA GFF3 export (samples with ena_locus_tag_prefix in
 ; samples.csv): PREFIX_<number>, numbered in genome order from
 ; ena_locus_tag_start in steps of ena_locus_tag_step, zero-padded to

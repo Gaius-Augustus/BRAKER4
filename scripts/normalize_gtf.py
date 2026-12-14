@@ -10,6 +10,9 @@ Fixes:
 - Reports transcripts with CDS not divisible by 3
 - Splits gene IDs used on several loci into one gene per locus (#97)
 - Removes transcripts whose CDS chain repeats an earlier transcript (#71)
+- Removes transcripts whose protein is shorter than --min_protein_length aa
+  (default 10): degenerate models such as GeneMark.hmm3 fragments with a
+  CDS of 1 to 27 bp, which gffcompare does not even load
 
 Usage:
     python3 normalize_gtf.py -g genome.fa -f braker.gtf -o braker.normalized.gtf -l normalize.log
@@ -445,7 +448,13 @@ def main():
                         help="Log file for normalization report")
     parser.add_argument("-t", "--table", type=int, default=1,
                         help="NCBI genetic code table (default: 1)")
+    parser.add_argument("-m", "--min_protein_length", type=int, default=10,
+                        help="Remove transcripts whose protein (CDS after stop codon "
+                             "trimming, in whole codons) is shorter than this many "
+                             "amino acids; 0 keeps all (default: 10)")
     args = parser.parse_args()
+    if args.min_protein_length < 0:
+        parser.error("--min_protein_length must be >= 0")
     stop_codons = set(CodonTable.unambiguous_dna_by_id[args.table].stop_codons)
 
     # Load genome
@@ -465,6 +474,8 @@ def main():
     trimmed_count = 0
     non_atg_count = 0
     frame_warn_count = 0
+    short_count = 0
+    short_genes = 0
 
     for gene_id, transcripts in list(genes.items()):
         gene_valid = True
@@ -485,9 +496,22 @@ def main():
                 gene_valid = False
                 break
 
+            # Too short to be a protein-coding gene: drop this transcript only
+            cds_len = sum(int(f[4]) - int(f[3]) + 1 for f in features if f[2] == 'CDS')
+            if cds_len and cds_len // 3 < args.min_protein_length:
+                all_messages.append(
+                    f"SHORT {tx_id}: protein of {cds_len // 3} aa (CDS {cds_len} bp) "
+                    f"< min_protein_length {args.min_protein_length}, removed")
+                del transcripts[tx_id]
+                short_count += 1
+
         if not gene_valid:
             discarded_genes.add(gene_id)
             del genes[gene_id]
+        elif not transcripts:
+            all_messages.append(f"SHORT gene {gene_id}: no transcripts left, removed")
+            del genes[gene_id]
+            short_genes += 1
         else:
             update_gene_boundaries(gene_id, genes, gene_lines, tx_lines)
 
@@ -510,6 +534,8 @@ def main():
         log.write(f"CDS length not divisible by 3 (warning): {frame_warn_count}\n")
         log.write(f"Gene IDs split (several loci): {split_count}\n")
         log.write(f"Duplicate transcripts removed (identical CDS): {dup_count}\n")
+        log.write(f"Transcripts removed (protein < {args.min_protein_length} aa): {short_count}"
+                  f" ({short_genes} genes)\n")
         log.write(f"Genes in output: {genes_after}\n")
         log.write(f"\nDetails:\n")
         for msg in all_messages:
@@ -517,7 +543,8 @@ def main():
 
     print(f"Done: {trimmed_count} trimmed, {len(discarded_genes)} discarded, "
           f"{non_atg_count} non-ATG starts, {split_count} gene IDs split, "
-          f"{dup_count} duplicate transcripts removed, {genes_after} genes in output",
+          f"{dup_count} duplicate transcripts removed, {short_count} transcripts "
+          f"shorter than {args.min_protein_length} aa removed, {genes_after} genes in output",
           file=sys.stderr)
 
 
