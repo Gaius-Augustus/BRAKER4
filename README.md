@@ -1632,7 +1632,7 @@ reported accuracy is biased upwards (e.g. on the ES test scenario it reproduces 
 test genes exactly, versus ~28% gene-level sensitivity for AUGUSTUS ab initio). It does
 not replace `gffcompare` against an independent reference annotation.
 
-In ETP/IsoSeq/dual modes, `braker.gtf` contains the TSEBRA merge of AUGUSTUS and GeneMark-ETP predictions, filtered for genes with high extrinsic evidence support. In ET and EP modes, `braker.gtf` contains the union of AUGUSTUS predictions with hints and reliable GeneMark predictions (genes fully supported by external evidence).
+In ETP/IsoSeq/dual modes, `braker.gtf` contains the TSEBRA merge of AUGUSTUS and GeneMark-ETP predictions, filtered for genes with high extrinsic evidence support. In ET and EP modes, `braker.gtf` contains the union of AUGUSTUS predictions with hints and reliable GeneMark predictions (genes fully supported by external evidence: multi-exon genes with every intron supported by an intron hint, and single-exon genes with both start and stop codon supported by hints), as in braker.pl. The GeneMark training set for AUGUSTUS (`genemark/genemark.f.good.gtf`) is not merged: it is padded to 4000 genes with unsupported GeneMark genes when too few genes have full support.
 
 ### ENA GFF3 export for decoupled annotation submission
 
