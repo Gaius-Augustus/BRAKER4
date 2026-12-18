@@ -5,16 +5,16 @@ and ET mode.
 braker.pl (sub merge_transcript_sets) forces AUGUSTUS plus filterGenemark.pl's
 f.multi_anchored.gtf and f.single_anchored.gtf in ET/EP mode. BRAKER4 used to
 force genemark.f.good.gtf instead, the AUGUSTUS training set that
-filterGenemark.pl and ensure_n_training_genes.py pad to 4000 genes with
+filterGenemark.pl and the padding step fill up to 4000 genes with
 unsupported GeneMark genes; on an intron-poor yeast genome that put about
 1400 unsupported GeneMark genes into braker.gtf.
 
 The shell blocks of rules filter_genemark and run_tsebra are cut out of the
 .smk files, formatted the way Snakemake formats them, and run with bash
 (set -euo pipefail, as Snakemake does). filterGenemark.pl, sortGeneMark.py,
-ensure_n_training_genes.py, tsebra.py and rename_gtf.py are fakes on PATH;
-scripts/restore_genemark_codons.py and scripts/report_citations.sh are the
-real ones. All data is synthetic.
+tsebra.py and rename_gtf.py are fakes on PATH; scripts/pad_training_genes.py,
+scripts/single_cds_hints.py, scripts/restore_genemark_codons.py and
+scripts/report_citations.sh are the real ones. All data is synthetic.
 """
 
 import os
@@ -47,6 +47,8 @@ def _write_exe(path, content):
 #   *multi*   multi-exon, all introns supported -> good + multi_anchored
 #   *single*  single-exon, start+stop supported -> good + single_anchored
 #             (CDS row only, as the real add_single_cds writes it)
+#   *dropped*  complete single-exon gene that the real add_single_cds
+#             writes to neither file when enough genes are anchored
 #   anything else (unsupported)                  -> bad
 # The anchored files are opened in append mode, as in the real script.
 _FAKE_FILTER = r'''#!/usr/bin/env python3
@@ -60,6 +62,9 @@ for line in open(args["genemark"]):
         genes.setdefault(m.group(1), []).append(line)
 open(stem + ".gtf", "w").writelines(l for ls in genes.values() for l in ls)
 import os
+open(os.environ["FAKE_FILTER_ARGS"], "w").write("\n".join(sys.argv[1:]) + "\n")
+if "singleCDSfile" in args:
+    open(os.environ["FAKE_FILTER_ARGS"] + ".singlecds", "w").write(open(args["singleCDSfile"]).read())
 with open(os.environ["FAKE_FILTER_FEATURES"], "w") as fh:
     fh.write("\n".join(sorted({l.split("\t")[2] for l in open(args["hints"]) if "\t" in l})) + "\n")
 with open(stem + ".f.good.gtf", "w") as good, open(stem + ".f.bad.gtf", "w") as bad, \
@@ -71,17 +76,10 @@ with open(stem + ".f.good.gtf", "w") as good, open(stem + ".f.bad.gtf", "w") as 
         elif "single" in g:
             cds = [l for l in ls if l.split("\t")[2] == "CDS"]
             good.writelines(cds); single.writelines(cds)
+        elif "dropped" in g:
+            pass
         else:
             bad.writelines(ls)
-'''
-
-# ensure_n_training_genes.py stand-in: pads the good set with every bad gene
-_FAKE_ENSURE = r'''#!/usr/bin/env python3
-import sys
-a = sys.argv[1:]
-good, bad = a[a.index("--goodGenes") + 1], a[a.index("--badGenes") + 1]
-open(good, "a").write(open(bad).read())
-open(bad, "w").close()
 '''
 
 # tsebra.py stand-in: records its arguments, writes the union of all inputs
@@ -141,7 +139,6 @@ def env(tmp_path, monkeypatch):
     bindir.mkdir()
     _write_exe(bindir / "filterGenemark.pl", _FAKE_FILTER)
     _write_exe(bindir / "sortGeneMark.py", "#!/bin/sh\ncat \"$1\"\n")
-    _write_exe(bindir / "ensure_n_training_genes.py", _FAKE_ENSURE)
     _write_exe(bindir / "tsebra.py", _FAKE_TSEBRA)
     _write_exe(bindir / "rename_gtf.py", _FAKE_RENAME)
     # run_tsebra calls rename_gtf.py by its container path
@@ -169,10 +166,11 @@ def env(tmp_path, monkeypatch):
         e["PATH"] = str(bindir) + os.pathsep + e["PATH"]
         e["FAKE_TSEBRA_ARGS"] = str(tmp_path / "tsebra_args.txt")
         e["FAKE_FILTER_FEATURES"] = str(tmp_path / "filter_features.txt")
+        e["FAKE_FILTER_ARGS"] = str(tmp_path / "filter_args.txt")
         return subprocess.run(["bash", "-c", "set -euo pipefail; " + text],
                               capture_output=True, text=True, env=e)
 
-    def filter_genemark(mode):
+    def filter_genemark(mode, cds_hints_source=""):
         out = types.SimpleNamespace(
             good_gtf=f"{s}/genemark/genemark.f.good.gtf",
             bad_gtf=f"{s}/genemark/genemark.f.bad.gtf",
@@ -180,7 +178,8 @@ def env(tmp_path, monkeypatch):
             stats=f"{s}/genemark/genemark.average_gene_length.out")
         ns = dict(
             input=types.SimpleNamespace(gtf=f"{s}/GeneMark-EP/genemark.gtf",
-                                        hints=f"{s}/hints.gff"),
+                                        hints=f"{s}/hints.gff",
+                                        cds_hints_source=cds_hints_source),
             output=out, params=types.SimpleNamespace(mode=mode),
             log="logs/filter_genemark.log", script_dir=SCRIPTS,
             wildcards=types.SimpleNamespace(sample="s"))
@@ -274,6 +273,49 @@ def test_filter_sees_start_stop_under_augustus_names(env):
     assert feats == ["intron", "start", "stop"]
     assert "start_codon" in open(f"{env.s}/hints.gff").read()
     assert not os.path.exists(f"{env.s}/genemark/_filtergenemark.hints.gff")
+
+
+
+def test_padding_recovers_genes_filter_left_out(env):
+    """A complete single-exon gene that filterGenemark.pl writes to neither
+    file is a padding candidate; it reaches the training set with its
+    codon rows, never the anchored set."""
+    open(f"{env.s}/GeneMark-EP/genemark.gtf", "a").writelines(
+        _gm_gene("dropped_1", [(4000, 4299)]))
+    out = env.filter_genemark("ep")
+    good = open(out.good_gtf).read()
+    assert "dropped_1" in _genes(good)
+    rows = sorted(l.split("\t")[2] for l in good.splitlines() if '"dropped_1"' in l)
+    assert rows == ["CDS", "start_codon", "stop_codon"]
+    assert "dropped_1" not in _genes(open(out.anchored_gtf).read())
+    assert "pad_training_genes: added" in open("logs/filter_genemark.log").read()
+
+
+def test_et_passes_single_cds_hints_to_filter(env):
+    """ET: single-exon CDSpart groups of hintsfile.gff go to
+    filterGenemark.pl --singleCDSfile as a tab-separated file."""
+    hf = f"{env.s}/hintsfile.gff"
+    open(hf, "w").write(
+        "chr1\tb2h\tintron\t301\t399\t3\t+\t.\tsrc=E;mult=3;\n"
+        "chr1\tc2h\tCDSpart\t1003\t1296\t1\t+\t0\tsrc=M;grp=B1;pri=4\n"
+        "chr1\tc2h\tCDSpart\t103\t300\t1\t+\t0\tsrc=M;grp=B2;pri=4\n"
+        "chr1\tc2h\tCDSpart\t400\t597\t1\t+\t0\tsrc=M;grp=B2;pri=4\n")
+    env.filter_genemark("et", cds_hints_source=hf)
+    args = (env.tmp / "filter_args.txt").read_text().split()
+    arg = [a for a in args if a.startswith("--singleCDSfile=")]
+    assert len(arg) == 1
+    rows = (env.tmp / "filter_args.txt.singlecds").read_text().splitlines()
+    assert [r.split("\t")[:7] for r in rows] == [
+        ["chr1", "c2h", "CDSpart", "1003", "1296", ".", "+"]]
+    # temporary file removed
+    assert not os.path.exists(arg[0].split("=", 1)[1])
+    assert "Single-exon CDSpart hints for filterGenemark.pl: 1" in open("logs/filter_genemark.log").read()
+
+
+def test_ep_does_not_pass_single_cds_hints(env):
+    env.filter_genemark("ep")
+    args = (env.tmp / "filter_args.txt").read_text()
+    assert "--singleCDSfile" not in args
 
 
 # ------------------------------------------------------------ get_tsebra_inputs

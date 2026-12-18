@@ -21,7 +21,7 @@ Mode-by-mode behavior in this rule mirrors braker.pl:
                 ET/EP (scripts/braker.pl, sub merge_transcript_sets). Do NOT
                 merge genemark.f.good.gtf here: it is the AUGUSTUS training
                 set, padded to 4000 genes with unsupported GeneMark genes by
-                filterGenemark.pl and ensure_n_training_genes.py. Forcing it
+                filterGenemark.pl and scripts/pad_training_genes.py. Forcing it
                 into braker.gtf added hundreds of unsupported, mostly
                 short multi-exon GeneMark genes on intron-poor genomes.
 
