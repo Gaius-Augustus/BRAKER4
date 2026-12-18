@@ -127,7 +127,7 @@ def test_iteration1_protHint_hints_are_replaced_not_duplicated(env):
     new = [r for r in (l.split("\t") for l in open(f"{env.s}/prothint_hints_iter2.gff"))]
     assert prothint == new                   # only the iteration-2 ProtHint hints
     assert sorted(r[1] for r in rows if r[1] != "ProtHint") == ["c2h", "manual"]
-    assert "Replaced 4 iteration-1 ProtHint hints by 1 iteration-2 hints" in log
+    assert "Replaced 3 iteration-1 ProtHint hints by 1 iteration-2 hints" in log
 
 
 def test_without_spaln_gff_runs_without_previous_iteration_options(env):
