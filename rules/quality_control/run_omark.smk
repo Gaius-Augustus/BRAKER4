@@ -233,7 +233,7 @@ rule run_omark:
 
         # Record software versions
         VERSIONS_FILE=output/{wildcards.sample}/software_versions.tsv
-        OMARK_VER=$(pip show omark 2>/dev/null | grep -oP '^Version: \K.*' || true)
+        OMARK_VER=$(pip show omark 2>/dev/null | sed -n 's/^Version: //p' || true)
         OMAMER_VER=$(omamer --version 2>&1 | head -1 || true)
         ( flock 9
           printf "OMArk\t%s\n" "$OMARK_VER" >> "$VERSIONS_FILE"
