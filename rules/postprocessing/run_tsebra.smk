@@ -17,8 +17,11 @@ Mode-by-mode behavior in this rule mirrors braker.pl:
 
   EP, ET        Pass AUGUSTUS and the evidence-anchored GeneMark genes
                 (genemark.f.anchored.gtf: filterGenemark.pl's multi_anchored
-                plus single_anchored sets) via --keep_gtf. Matches braker.pl
-                ET/EP (scripts/braker.pl, sub merge_transcript_sets). Do NOT
+                plus single_anchored sets; in ET also the single-exon genes
+                filterGenemark.pl chose for training, see filter_genemark)
+                via --keep_gtf. Matches braker.pl ET/EP (scripts/braker.pl,
+                sub merge_transcript_sets) except for those ET single-exon
+                genes. Do NOT
                 merge genemark.f.good.gtf here: it is the AUGUSTUS training
                 set, padded to 4000 genes with unsupported GeneMark genes by
                 filterGenemark.pl and scripts/pad_training_genes.py. Forcing it

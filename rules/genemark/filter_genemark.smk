@@ -15,7 +15,7 @@ Input:
 Output:
     - genemark.f.good.gtf - Training genes for AUGUSTUS
     - genemark.f.bad.gtf - Filtered out genes
-    - genemark.f.anchored.gtf - Evidence-anchored genes, merged into braker.gtf
+    - genemark.f.anchored.gtf - GeneMark genes merged into braker.gtf (ET/EP)
     - genemark.average_gene_length.out - Statistics
 
 genemark.f.good.gtf is a training set, not a set of reliable genes: when too
@@ -41,7 +41,13 @@ f.multi_anchored.gtf (complete multi-exon genes whose introns are all
 supported by intron hints) plus f.single_anchored.gtf (single-exon genes
 whose start and stop codon are both supported by start/stop hints; the
 GeneMark-format start_codon/stop_codon hints of EP mode are renamed to the
-start/stop names that filterGenemark.pl reads). In ES
+start/stop names that filterGenemark.pl reads). In ET mode it also holds
+the single-exon genes that filterGenemark.pl chose for the training set
+(scripts/add_single_exon_to_merge_set.py, before the padding): RNA-Seq gives
+no start/stop hints, so no single-exon gene is anchored there; BRAKER4 up to
+1.0.0 merged these genes and on A. thaliana ET they add 1.6 points of locus
+sensitivity. braker.pl does not merge them. Genes added by the padding never
+reach the merge set. In ES
 mode genemark.f.anchored.gtf is empty; run_tsebra merges the full
 genemark.f.good.gtf there, as braker.pl does.
 
@@ -170,6 +176,17 @@ rule filter_genemark:
             N_MULTI=$( {{ grep -ohE 'gene_id "[^"]+"' "$TEMP_STEM.f.multi_anchored.gtf" 2>/dev/null || true; }} | sort -u | wc -l)
             N_SINGLE=$( {{ grep -ohE 'gene_id "[^"]+"' "$TEMP_STEM.f.single_anchored.gtf" 2>/dev/null || true; }} | sort -u | wc -l)
             echo "[INFO] Evidence-anchored GeneMark genes: $N_MULTI multi-exon, $N_SINGLE single-exon" | tee -a {log}
+
+            # ET: RNA-Seq gives no start/stop hints, so no single-exon gene is
+            # anchored. Merge the single-exon genes filterGenemark.pl chose
+            # for training instead (BRAKER4 <= 1.0.0 did; on A. thaliana ET
+            # locus Sn 70.8 instead of 69.2 %), before the padding below
+            # adds genes that must never reach braker.gtf.
+            if [ "{params.mode}" = "et" ]; then
+                N_ET_SINGLE=$(python3 {script_dir}/add_single_exon_to_merge_set.py \
+                    {output.good_gtf} {output.anchored_gtf})
+                echo "[INFO] ET: $N_ET_SINGLE single-exon training genes of filterGenemark.pl added to the merge set" | tee -a {log}
+            fi
 
             # Clean up the side outputs we don't consume
             rm -f "$TEMP_STEM.gtf" "$TEMP_STEM.f.multi_anchored.gtf" "$TEMP_STEM.f.single_anchored.gtf" "$SINGLE_CDS"

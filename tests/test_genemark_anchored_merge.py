@@ -21,6 +21,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import types
 
 import pytest
@@ -47,6 +48,9 @@ def _write_exe(path, content):
 #   *multi*   multi-exon, all introns supported -> good + multi_anchored
 #   *single*  single-exon, start+stop supported -> good + single_anchored
 #             (CDS row only, as the real add_single_cds writes it)
+#   *pick*    single-exon gene chosen for training without start/stop
+#             support (as add_single_cds does in ET mode) -> good only
+#             (CDS row only)
 #   *dropped*  complete single-exon gene that the real add_single_cds
 #             writes to neither file when enough genes are anchored
 #   anything else (unsupported)                  -> bad
@@ -76,6 +80,8 @@ with open(stem + ".f.good.gtf", "w") as good, open(stem + ".f.bad.gtf", "w") as 
         elif "single" in g:
             cds = [l for l in ls if l.split("\t")[2] == "CDS"]
             good.writelines(cds); single.writelines(cds)
+        elif "pick" in g:
+            good.writelines(l for l in ls if l.split("\t")[2] == "CDS")
         elif "dropped" in g:
             pass
         else:
@@ -289,6 +295,48 @@ def test_padding_recovers_genes_filter_left_out(env):
     assert rows == ["CDS", "start_codon", "stop_codon"]
     assert "dropped_1" not in _genes(open(out.anchored_gtf).read())
     assert "pad_training_genes: added" in open("logs/filter_genemark.log").read()
+
+
+def test_et_merges_single_exon_training_genes_not_padding(env):
+    """ET: the single-exon genes filterGenemark.pl chose for training are
+    merged (no start/stop hints exist to anchor any); genes added by the
+    padding (pad_2, single-exon) are not."""
+    open(f"{env.s}/GeneMark-EP/genemark.gtf", "a").writelines(
+        _gm_gene("pick_1", [(5000, 5299)]))
+    out = env.filter_genemark("et")
+    anchored = open(out.anchored_gtf).read()
+    assert _genes(anchored) == {"multi_1", "single_1", "pick_1"}
+    assert "pad_2" in _genes(open(out.good_gtf).read())
+    rows = sorted(l.split("\t")[2] for l in anchored.splitlines() if '"pick_1"' in l)
+    assert rows == ["CDS", "start_codon", "stop_codon"]
+    assert "ET: 1 single-exon training genes" in open("logs/filter_genemark.log").read()
+    keep, merged = env.run_tsebra("et")
+    assert _genes(merged) == {"g1", "multi_1", "single_1", "pick_1"}
+
+
+def test_ep_does_not_merge_unanchored_single_exon_genes(env):
+    open(f"{env.s}/GeneMark-EP/genemark.gtf", "a").writelines(
+        _gm_gene("pick_1", [(5000, 5299)]))
+    out = env.filter_genemark("ep")
+    assert _genes(open(out.anchored_gtf).read()) == {"multi_1", "single_1"}
+    assert "pick_1" in _genes(open(out.good_gtf).read())
+
+
+def test_add_single_exon_script(tmp_path):
+    good = tmp_path / "good.gtf"
+    merge = tmp_path / "merge.gtf"
+    good.write_text("".join(
+        _gm_gene("m", [(100, 200), (300, 400)])          # multi-exon: not added
+        + [_gm_gene("a", [(1000, 1299)])[1]]               # already merged
+        + [_gm_gene("s", [(2000, 2299)])[1]]))             # added (CDS row only)
+    merge.write_text(_gm_gene("a", [(1000, 1299)])[1])
+    proc = subprocess.run([sys.executable, os.path.join(SCRIPTS, "add_single_exon_to_merge_set.py"),
+                           str(good), str(merge)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "1"
+    text = merge.read_text()
+    assert text.count('gene_id "a"') == 1
+    assert _genes(text) == {"a", "s"}
 
 
 def test_et_passes_single_cds_hints_to_filter(env):
