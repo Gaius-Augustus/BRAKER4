@@ -549,7 +549,7 @@ rnaseq_aligner = hisat2             # aligner for FASTQ, SRA and VARUS reads: "h
 # max_intron_len = 20000            # longest intron (default 500000); lower it for compact genomes, above all with rustar
 skip_optimize_augustus = 0          # set to 1 to skip AUGUSTUS optimization (saves time)
 skip_single_exon_downsampling = 0   # set to 1 to disable single-exon training-gene downsampling
-downsampling_lambda = 2             # Poisson lambda for single-exon downsampling (lower = more aggressive)
+downsampling_lambda = 2             # Poisson lambda for single-exon downsampling (higher = more aggressive)
 downsampling_single_exon_skip_threshold = 95  # auto-skip downsampling when >= this % of training genes are single-exon
 filter_single_exon_genes = auto     # TSEBRA drops single-exon genes without start/stop hint: auto (> 300 Mbp), 1 (always), 0 (never)
 use_dev_shm = 0                     # set to 1 to use /dev/shm as scratch for masking and AUGUSTUS
@@ -973,7 +973,7 @@ By default, BRAKER4 downsamples single-exon training genes when assembling the A
 
 `skip_single_exon_downsampling` (default `0`) controls whether the downsampling step runs at all. Set to `1` to keep every single-exon training gene that passes earlier filters.
 
-`downsampling_lambda` (default `2`) is the Poisson lambda parameter passed to the downsampling routine. Lower values are more aggressive (fewer single-exon genes survive); higher values are gentler. Most users do not need to change this.
+`downsampling_lambda` (default `2`) is the Poisson lambda parameter passed to `downsample_traingenes.pl`. A training gene with n introns is kept with probability P(X ≤ n), where X is Poisson distributed with mean lambda; genes with more than five introns are always kept, and the first 20 single-exon genes are always kept. Higher values are more aggressive: with the default of `2`, about 14% of single-exon genes and 41% of one-intron genes survive, with `1` about 37% and 74%, with `3` about 5% and 20%. Most users do not need to change this.
 
 `downsampling_single_exon_skip_threshold` (default `95`) sets the percentage at which the pipeline auto-skips downsampling. When ≥ this percentage of candidate training genes are single-exon, downsampling is skipped on the assumption that the organism genuinely has many intronless genes (e.g. some fungi or protists) and downsampling would incorrectly remove legitimate training genes. Set to `100` to effectively disable the auto-skip, or to a lower value to trigger it earlier. This threshold has no effect when `skip_single_exon_downsampling = 1`.
 
