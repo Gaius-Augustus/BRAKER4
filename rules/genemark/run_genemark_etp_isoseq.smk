@@ -258,7 +258,7 @@ YAMLEOF
                 if [ -d "$outDir/rnaseq/stringtie" ] && [ ! -e "$outDir/rnaseq/stringtie/transcripts_$SET.gff" ]; then
                     ST_CRASH=1
                     echo "DIAGNOSTIC: StringTie (version $(stringtie --version 2>/dev/null || echo unknown)) wrote no rnaseq/stringtie/transcripts_$SET.gff, so it crashed or was killed; the missing-file errors above are a consequence." >> {log}
-                    echo "HINT: StringTie 2.2.1 can crash (segmentation fault) when it assembles short and long reads together (--mix). Set braker3_image in the [containers] section of config.ini to a braker3 image with StringTie 3.0.3 or later. See https://github.com/Gaius-Augustus/BRAKER4/issues/131" >> {log}
+                    echo "HINT: StringTie 2.2.1 can crash (segmentation fault) when it assembles short and long reads together (--mix). Set braker3_image in the [containers] section of config.ini to a braker3 image with StringTie 3.0.3 or later (teambraker/braker3:v3.1.6 or later). See https://github.com/Gaius-Augustus/BRAKER4/issues/131" >> {log}
                     echo "  If StringTie is already 3.0.3 or later, check whether the job ran out of memory." >> {log}
                 fi
             done
