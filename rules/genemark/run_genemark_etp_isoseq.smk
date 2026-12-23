@@ -249,6 +249,19 @@ YAMLEOF
                     echo "  Fallback: ET mode (RNA-Seq only) or EP mode (proteins only) do not use StringTie." >> {log}
                 fi
             fi
+            # gmetp.pl does not check the exit status of StringTie. StringTie
+            # 2.2.1 can segfault in --mix mode and then writes no
+            # transcripts_<set>.gff; gmetp.pl fails later, on missing files (#131).
+            ST_CRASH=0
+            for bam in "$outDir"/etp_sr_data/*.bam; do
+                SET=$(basename "$bam" .bam)
+                if [ -d "$outDir/rnaseq/stringtie" ] && [ ! -e "$outDir/rnaseq/stringtie/transcripts_$SET.gff" ]; then
+                    ST_CRASH=1
+                    echo "DIAGNOSTIC: StringTie (version $(stringtie --version 2>/dev/null || echo unknown)) wrote no rnaseq/stringtie/transcripts_$SET.gff, so it crashed or was killed; the missing-file errors above are a consequence." >> {log}
+                    echo "HINT: StringTie 2.2.1 can crash (segmentation fault) when it assembles short and long reads together (--mix). Set braker3_image in the [containers] section of config.ini to a braker3 image with StringTie 3.0.3 or later. See https://github.com/Gaius-Augustus/BRAKER4/issues/131" >> {log}
+                    echo "  If StringTie is already 3.0.3 or later, check whether the job ran out of memory." >> {log}
+                fi
+            done
             # GeneMarkS-T found no usable genes in the assembled transcripts:
             # gms2hints.pl writes an empty seed file, ProtHint stops at once and
             # gmetp.pl reports only "evidence.gff not found".
@@ -265,7 +278,7 @@ YAMLEOF
                 echo "  Typical reasons: few reads from this species (host tissue, a mixed sample or a related species), low coverage, or degraded RNA." >> {log}
                 echo "  Fallback: EP mode (proteins only): leave the IsoSeq columns of samples.csv empty." >> {log}
             fi
-            if [ "$NO_SEEDS" -eq 1 ]; then
+            if [ "$NO_SEEDS" -eq 1 ] || [ "$ST_CRASH" -eq 1 ]; then
                 :
             elif grep -q "Illegal division by zero" $WORKDIR/{log} 2>/dev/null; then
                 N_TRAIN=$(grep "genes found for training:" $WORKDIR/{log} | tail -1 | awk '{{print $NF}}' 2>/dev/null || echo "unknown")
