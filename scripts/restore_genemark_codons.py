@@ -4,9 +4,10 @@ Put the start_codon and stop_codon rows of GeneMark genes back after
 filterGenemark.pl.
 
 filterGenemark.pl (add_single_cds) keeps only the CDS line of single-exon
-genes, so in ET and EP mode every single-exon gene in genemark.f.good.gtf and
-genemark.f.bad.gtf lost its start_codon and stop_codon rows. TSEBRA keeps
-genemark.f.good.gtf unchanged (--keep_gtf), and these genes reached
+genes, so in ET and EP mode every single-exon gene in genemark.f.good.gtf,
+genemark.f.bad.gtf and the f.single_anchored.gtf part of
+genemark.f.anchored.gtf lost its start_codon and stop_codon rows. TSEBRA
+keeps genemark.f.anchored.gtf unchanged (--keep_gtf), and these genes reached
 braker.gtf without codon rows: no start codon in braker.gtf/braker.gff3, and
 stringtie2utr labelled the stop codon as a 3 bp 3' UTR once normalize_gtf.py
 had trimmed it from the CDS.

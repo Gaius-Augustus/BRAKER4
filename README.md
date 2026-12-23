@@ -336,7 +336,7 @@ Consult your HPC administrator if Singularity is not available. BRAKER4 will aut
 
 | Container | Image | Size | Used for |
 | --- | --- | --- | --- |
-| Main BRAKER | `teambraker/braker3:v3.1.5` | 2.2 GB | GeneMark-ES/ET/EP/ETP, AUGUSTUS, ProtHint, DIAMOND, TSEBRA, compleasm, HISAT2, samtools, SRA toolkit, minimap2, getAnnoFastaFromJoingenes — most rules in the pipeline |
+| Main BRAKER | `teambraker/braker3:v3.1.6` | 2.2 GB | GeneMark-ES/ET/EP/ETP, AUGUSTUS, ProtHint, DIAMOND, TSEBRA, compleasm, HISAT2, samtools, SRA toolkit, minimap2, getAnnoFastaFromJoingenes — most rules in the pipeline |
 | RepeatModeler/Masker | `dfam/tetools:2.01` | 1.2 GB | RepeatModeler2 + RepeatMasker + TRF (only when `masking_tool = repeatmasker`, default) |
 | Red | `quay.io/biocontainers/red:2018.09.10--h9948957_3` | 13 MB | Red repeat detector (only when `masking_tool = red`) |
 | BUSCO | `ezlabgva/busco:v6.1.0_cv2` | 801 MB | BUSCO completeness assessment |
@@ -520,7 +520,7 @@ augustus_config_path = augustus_config
 [containers]
 # Replace any docker:// URI with an absolute path to a local .sif file to
 # avoid pulling the image at runtime. All keys are optional (defaults shown).
-braker3_image = docker://teambraker/braker3:v3.1.5
+braker3_image = docker://teambraker/braker3:v3.1.6
 minimap2_image = docker://katharinahoff/minimap-minisplice:v0.1
 minisplice_image = docker://katharinahoff/minimap-minisplice:v0.1
 red_image = docker://quay.io/biocontainers/red:2018.09.10--h9948957_3
@@ -549,7 +549,7 @@ rnaseq_aligner = hisat2             # aligner for FASTQ, SRA and VARUS reads: "h
 # max_intron_len = 20000            # longest intron (default 500000); lower it for compact genomes, above all with rustar
 skip_optimize_augustus = 0          # set to 1 to skip AUGUSTUS optimization (saves time)
 skip_single_exon_downsampling = 0   # set to 1 to disable single-exon training-gene downsampling
-downsampling_lambda = 2             # Poisson lambda for single-exon downsampling (lower = more aggressive)
+downsampling_lambda = 2             # Poisson lambda for single-exon downsampling (higher = more aggressive)
 downsampling_single_exon_skip_threshold = 95  # auto-skip downsampling when >= this % of training genes are single-exon
 filter_single_exon_genes = auto     # TSEBRA drops single-exon genes without start/stop hint: auto (> 300 Mbp), 1 (always), 0 (never)
 use_dev_shm = 0                     # set to 1 to use /dev/shm as scratch for masking and AUGUSTUS
@@ -973,7 +973,7 @@ By default, BRAKER4 downsamples single-exon training genes when assembling the A
 
 `skip_single_exon_downsampling` (default `0`) controls whether the downsampling step runs at all. Set to `1` to keep every single-exon training gene that passes earlier filters.
 
-`downsampling_lambda` (default `2`) is the Poisson lambda parameter passed to the downsampling routine. Lower values are more aggressive (fewer single-exon genes survive); higher values are gentler. Most users do not need to change this.
+`downsampling_lambda` (default `2`) is the Poisson lambda parameter passed to `downsample_traingenes.pl`. A training gene with n introns is kept with probability P(X ≤ n), where X is Poisson distributed with mean lambda; genes with more than five introns are always kept, and the first 20 single-exon genes are always kept. Higher values are more aggressive: with the default of `2`, about 14% of single-exon genes and 41% of one-intron genes survive, with `1` about 37% and 74%, with `3` about 5% and 20%. Most users do not need to change this.
 
 `downsampling_single_exon_skip_threshold` (default `95`) sets the percentage at which the pipeline auto-skips downsampling. When ≥ this percentage of candidate training genes are single-exon, downsampling is skipped on the assumption that the organism genuinely has many intronless genes (e.g. some fungi or protists) and downsampling would incorrectly remove legitimate training genes. Set to `100` to effectively disable the auto-skip, or to a lower value to trigger it earlier. This threshold has no effect when `skip_single_exon_downsampling = 1`.
 
@@ -1632,7 +1632,7 @@ reported accuracy is biased upwards (e.g. on the ES test scenario it reproduces 
 test genes exactly, versus ~28% gene-level sensitivity for AUGUSTUS ab initio). It does
 not replace `gffcompare` against an independent reference annotation.
 
-In ETP/IsoSeq/dual modes, `braker.gtf` contains the TSEBRA merge of AUGUSTUS and GeneMark-ETP predictions, filtered for genes with high extrinsic evidence support. In ET and EP modes, `braker.gtf` contains the union of AUGUSTUS predictions with hints and reliable GeneMark predictions (genes fully supported by external evidence).
+In ETP/IsoSeq/dual modes, `braker.gtf` contains the TSEBRA merge of AUGUSTUS and GeneMark-ETP predictions, filtered for genes with high extrinsic evidence support. In ET and EP modes, `braker.gtf` contains the union of AUGUSTUS predictions with hints and reliable GeneMark predictions (genes fully supported by external evidence: multi-exon genes with every intron supported by an intron hint, and single-exon genes with both start and stop codon supported by hints), as in braker.pl. In ET mode, where RNA-Seq gives no start/stop hints, the single-exon GeneMark genes that `filterGenemark.pl` chose for the AUGUSTUS training set are merged as well, as in BRAKER4 1.0.0 (braker.pl does not; on *A. thaliana* they add 1.6 points of locus sensitivity). The GeneMark training set for AUGUSTUS (`genemark/genemark.f.good.gtf`) is not merged: it is padded to 4000 genes with unsupported GeneMark genes when too few genes have full support. The padding takes the genes with the most hint support first (CDS ends confirmed by intron, start or stop hints) and, at equal support, single-exon genes before multi-exon genes, because the introns of an unsupported multi-exon GeneMark gene are confirmed by no hint. braker.pl's `ensure_n_training_genes.py` ranks by an attribute that current GeneMark no longer writes and does not see the single-exon genes that `filterGenemark.pl` leaves out; on intron-poor genomes it filled the training set with unsupported multi-exon genes. In ET mode, single-exon GeneMark genes that contain a single-exon compleasm BUSCO alignment are preferred as single-exon training genes (`filterGenemark.pl --singleCDSfile`).
 
 ### ENA GFF3 export for decoupled annotation submission
 

@@ -1021,6 +1021,22 @@ def get_genemark_hints_for_filter(wildcards):
     else:  # et
         return f"output/{sample}/bam2hints.gff"
 
+def get_single_cds_hints_source(wildcards):
+    """
+    Hints that filter_genemark scans for single-exon CDSpart hint groups
+    (filterGenemark.pl --singleCDSfile, scripts/single_cds_hints.py).
+
+    ET mode only: hintsfile.gff, whose compleasm hints (c2h) include
+    single-exon BUSCO alignments; it is the input of GeneMark-ET, so this
+    adds no dependency. EP hints carry start/stop hints, which anchor
+    single-exon genes directly; braker.pl uses the file only without them.
+    Other modes: no input.
+    """
+    sample = wildcards.sample if hasattr(wildcards, 'sample') else wildcards
+    if get_effective_mode(sample) == 'et':
+        return f"output/{sample}/hintsfile.gff"
+    return []
+
 def get_genemark_training_gtf(wildcards):
     """
     Get the training genes GTF for AUGUSTUS training.
@@ -1088,7 +1104,7 @@ def get_extrinsic_cfg(wildcards):
 # Container Configuration
 # ==============================================================================
 
-BRAKER3_CONTAINER = config.get("braker3_image", "docker://teambraker/braker3:v3.1.5")
+BRAKER3_CONTAINER = config.get("braker3_image", "docker://teambraker/braker3:v3.1.6")
 MINIMAP2_CONTAINER = config.get("minimap2_image", "docker://katharinahoff/minimap-minisplice:v0.1")
 MINISPLICE_CONTAINER = config.get("minisplice_image", "docker://katharinahoff/minimap-minisplice:v0.1")
 RED_CONTAINER = config.get("red_image", "docker://quay.io/biocontainers/red:2018.09.10--h9948957_3")

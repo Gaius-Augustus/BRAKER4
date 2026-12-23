@@ -6,8 +6,15 @@ the AUGUSTUS gene models as new seeds (--geneSeeds), along with the
 previous GeneMark-ES seeds (--prevGeneSeeds) and Spaln alignments
 (--prevSpalnGff). This produces improved protein hints.
 
+ProtHint accepts --prevGeneSeeds and --prevSpalnGff only together. If the
+iteration-1 Spaln GFF is missing, both are left out and ProtHint aligns all
+AUGUSTUS seeds from scratch (slower). That happens whenever this rule runs
+again after a successful run, because the rule deletes the iteration-1
+ProtHint work files at the end (e.g. --forcerun of an upstream rule).
+
 The updated hints replace the iteration 1 ProtHint hints in the
-hintsfile, then AUGUSTUS is re-run for the final prediction.
+hintsfile (every line with source ProtHint is removed first, as in
+braker.pl), then AUGUSTUS is re-run for the final prediction.
 
 Like run_prothint, this rule builds a shadow copy of the container's
 ProtHint bin tree (scripts/make_prothint_shadow.sh) with the Spaln
@@ -93,21 +100,28 @@ rule run_prothint_iter2:
         # renames Spaln/spaln.gff to Spaln/spaln_iter1.gff in move_aug_preds
         # before iter2 runs (so the file is guaranteed to exist by that point).
         # BRAKER4 leaves iter1's output unrenamed at output/{sample}/prothint/
-        # Spaln/spaln.gff and checks for it here. In normal operation the file
-        # IS there because prothint.py's --cleanup defaults to False, so this
-        # conditional should always take the fast path. If it doesn't, we log
-        # a loud warning so the user can investigate.
+        # Spaln/spaln.gff and checks for it here. In a fresh run the file IS
+        # there because prothint.py's --cleanup defaults to False. It is gone
+        # when this rule runs again after a successful run (the end of this
+        # rule deletes the iter1 work files), e.g. after --forcerun of an
+        # upstream rule.
+        #
+        # ProtHint only accepts --prevGeneSeeds together with --prevSpalnGff
+        # ("--prevSpalnGff and --geneSeeds must be given when using
+        # --prevGeneSeeds"), so the slow path must drop BOTH. Passing
+        # --prevGeneSeeds alone made ProtHint exit at argument checking.
         mkdir -p $(dirname {log})
-        SPALN_ARG=""
+        PREV_ARGS=""
         PROTHINT_DIR=$(dirname $(readlink -f {input.prothint_evidence}))
         if [ -f "$PROTHINT_DIR/Spaln/spaln.gff" ]; then
-            SPALN_ARG="--prevSpalnGff $PROTHINT_DIR/Spaln/spaln.gff"
+            PREV_ARGS="--prevGeneSeeds $GENEMARK_ES_ABS --prevSpalnGff $PROTHINT_DIR/Spaln/spaln.gff"
             echo "[INFO] Using previous Spaln GFF from $PROTHINT_DIR/Spaln/spaln.gff" > $WORKDIR/{log}
         else
             echo "[WARNING] iteration-1 Spaln output not found at $PROTHINT_DIR/Spaln/spaln.gff" > $WORKDIR/{log}
-            echo "[WARNING] Falling back to running Spaln from scratch. This WILL be slower." >> $WORKDIR/{log}
-            echo "[WARNING] If you see this in a production run, check whether iter1 ProtHint" >> $WORKDIR/{log}
-            echo "[WARNING] was invoked with --cleanup, or whether something deleted the file." >> $WORKDIR/{log}
+            echo "[WARNING] (expected when this rule runs again after a successful run, which" >> $WORKDIR/{log}
+            echo "[WARNING] deletes the iteration-1 work files). Running ProtHint without" >> $WORKDIR/{log}
+            echo "[WARNING] --prevGeneSeeds/--prevSpalnGff: all AUGUSTUS seeds are aligned" >> $WORKDIR/{log}
+            echo "[WARNING] from scratch. This WILL be slower." >> $WORKDIR/{log}
         fi
 
         # ProtHint's work files (DIAMOND, Spaln) go to the node-local disk.
@@ -134,8 +148,7 @@ rule run_prothint_iter2:
         $PROTHINT \
             --threads={threads} \
             --geneSeeds $AUGUSTUS_GTF_ABS \
-            --prevGeneSeeds $GENEMARK_ES_ABS \
-            $SPALN_ARG \
+            $PREV_ARGS \
             $GENOME_ABS \
             $PROTEINS_ABS \
             > prothint_iter2_run.log 2>&1
@@ -155,12 +168,16 @@ rule run_prothint_iter2:
         cp "$outDir/prothint_augustus.gff" "$HINTS_ABS"
         echo "ProtHint iter2 generated $(wc -l < {output.hints}) hints (exit=$PROTHINT_EXIT)" >> {log}
 
-        # Build updated hintsfile: remove old ProtHint hints, add new ones.
-        # grep -v exits 1 if no non-matching lines exist, which is benign here
-        # (the redirect creates the file regardless), so we explicitly tolerate
-        # exit codes 0 and 1 only.
-        grep -v $'\\tProtHint\\t' {input.hintsfile} > {output.hintsfile} || [ $? -eq 1 ]
+        # Build updated hintsfile: remove the iteration-1 ProtHint hints, add
+        # the iteration-2 ones (braker.pl run_prothint_iter2 drops every line
+        # matching \tProtHint\t). Match the source column exactly. The former
+        # grep -v $'\\tProtHint\\t' reached bash with a literal backslash
+        # before each t, matched no line, and AUGUSTUS iteration 2 got the
+        # ProtHint hints of both iterations.
+        awk -F'\t' '$2 != "ProtHint"' {input.hintsfile} > {output.hintsfile}
         cat {output.hints} >> {output.hintsfile}
+        N_OLD=$(awk -F'\t' '$2 == "ProtHint"' {input.hintsfile} | wc -l)
+        echo "Replaced $N_OLD iteration-1 ProtHint hints by $(wc -l < {output.hints}) iteration-2 hints" >> {log}
 
         # Final sanity check: both outputs MUST exist before the rule completes,
         # otherwise downstream rules see "successful upstream" but missing inputs.

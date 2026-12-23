@@ -4,6 +4,13 @@ rule filter_genes_etraining:
     training set to at most 8000 genes.
 
     Mirrors braker.pl's training_augustus flow (lines ~6320–6388):
+      0. Choose stopCodonExcludedFromCDS for this gene set, with the test that
+         braker.pl and train_augustus use: set it to true, run etraining, and
+         set it to false if at least 50% of the genes do not end in a stop
+         codon. The species parameter file may hold the value of an earlier
+         run (train_augustus changes it, and create_new_species keeps an
+         existing species); with the wrong value etraining rejects almost
+         all genes (#129).
       1. Run etraining on the hint-filtered GenBank file (bonafide.gb,
          which is now braker.pl's trainGb2 equivalent after the convert_to_genbank
          fix). etraining is expected to fail on structurally inconsistent genes.
@@ -48,7 +55,8 @@ rule filter_genes_etraining:
         runtime=int(config['slurm_args']['max_runtime'])
     params:
         species_name = lambda w: get_species_name(w),
-        aug_config = augustus_config_path
+        aug_config = augustus_config_path,
+        species_params = lambda w: f"{augustus_config_path}/species/{get_species_name(w)}/{get_species_name(w)}_parameters.cfg"
     container:
         BRAKER3_CONTAINER
     shell:
@@ -63,17 +71,33 @@ rule filter_genes_etraining:
         echo "[INFO] Species: {params.species_name}"
 
         # Count genes before filtering
-        GENES_BEFORE=$(grep -c "^LOCUS" {input.gb} || echo 0)
+        # (grep -c prints 0 itself when nothing matches, but exits with 1)
+        GENES_BEFORE=$(grep -c "^LOCUS" {input.gb} || true)
         echo "[INFO] ===== ETRAINING FILTERING STATISTICS ====="
         echo "[INFO] Input gene structures: $GENES_BEFORE"
 
-        # Step 1: Run etraining to identify problematic gene structures
-        # This will fail on genes with structural inconsistencies, which is expected
+        run_etraining() {{
+            # Fails on genes with structural inconsistencies, which is expected
+            etraining --species={params.species_name} --AUGUSTUS_CONFIG_PATH=$AUGUSTUS_CONFIG_PATH \
+                {input.gb} \
+                1> {output.etraining_stdout} \
+                2> {output.etraining_stderr} || true
+        }}
+
+        # Step 1: Run etraining to identify problematic gene structures, first
+        # with stopCodonExcludedFromCDS=true. If at least half of the genes do
+        # not end in a stop codon then, the CDS include the stop codon: set
+        # false and run again. Do not rely on the value in the parameter file.
         echo "[INFO] Running etraining to identify problematic genes..."
-        etraining --species={params.species_name} --AUGUSTUS_CONFIG_PATH=$AUGUSTUS_CONFIG_PATH \
-            {input.gb} \
-            1> {output.etraining_stdout} \
-            2> {output.etraining_stderr} || true
+        sed -i 's/^\(stopCodonExcludedFromCDS\s\+\)\S\+/\1true/' {params.species_params}
+        run_etraining
+        MISSING_STOP=$(grep -c "exon doesn't end in stop codon" {output.etraining_stderr} || true)
+        echo "[INFO] stopCodonExcludedFromCDS=true: $MISSING_STOP of $GENES_BEFORE genes do not end in a stop codon"
+        if [ $((MISSING_STOP * 2)) -ge "$GENES_BEFORE" ]; then
+            echo "[INFO] Setting stopCodonExcludedFromCDS to false and running etraining again"
+            sed -i 's/^\(stopCodonExcludedFromCDS\s\+\)\S\+/\1false/' {params.species_params}
+            run_etraining
+        fi
 
         # Step 2: Parse stderr to extract bad gene IDs
         # Look for lines like "in sequence GENE_ID:" which indicate errors
@@ -98,7 +122,7 @@ rule filter_genes_etraining:
         # (matches braker.pl lines ~6358–6388). Without this cap,
         # optimize_augustus.pl can OOM on large genomes and the subsequent
         # DIAMOND self-comparison scales O(n^2).
-        N_AFTER_ETRAIN=$(grep -c "^LOCUS" {output.gb_clean} || echo 0)
+        N_AFTER_ETRAIN=$(grep -c "^LOCUS" {output.gb_clean} || true)
         if [ "$N_AFTER_ETRAIN" -gt 8000 ]; then
             echo "[INFO] Training set has $N_AFTER_ETRAIN genes (> 8000); capping to 8000 via randomSplit.pl"
             # randomSplit.pl writes <input>.test (the 8000 sub-sample) and
@@ -112,7 +136,7 @@ rule filter_genes_etraining:
         fi
 
         # Step 5: Count genes after filtering AND cap
-        GENES_AFTER=$(grep -c "^LOCUS" {output.gb_clean} || echo 0)
+        GENES_AFTER=$(grep -c "^LOCUS" {output.gb_clean} || true)
         GENES_RETAINED=$GENES_AFTER
 
         echo "[INFO] Genes removed by etraining: $BAD_GENES"

@@ -11,10 +11,22 @@ braker.pl:
 
 Mode-by-mode behavior in this rule mirrors braker.pl:
 
-  ES, EP, ET    Pass everything via --keep_gtf (matches braker.pl ES/EP/ET).
-                AUGUSTUS already ran with hints; the genemark.f.good set was
-                already filtered upstream by filterGenemark.pl. TSEBRA only
-                deduplicates.
+  ES            Pass AUGUSTUS and all GeneMark-ES genes (genemark.f.good.gtf,
+                the unfiltered sorted set in ES mode) via --keep_gtf
+                (matches braker.pl ES). TSEBRA only deduplicates.
+
+  EP, ET        Pass AUGUSTUS and the evidence-anchored GeneMark genes
+                (genemark.f.anchored.gtf: filterGenemark.pl's multi_anchored
+                plus single_anchored sets; in ET also the single-exon genes
+                filterGenemark.pl chose for training, see filter_genemark)
+                via --keep_gtf. Matches braker.pl ET/EP (scripts/braker.pl,
+                sub merge_transcript_sets) except for those ET single-exon
+                genes. Do NOT
+                merge genemark.f.good.gtf here: it is the AUGUSTUS training
+                set, padded to 4000 genes with unsupported GeneMark genes by
+                filterGenemark.pl and scripts/pad_training_genes.py. Forcing it
+                into braker.gtf added hundreds of unsupported, mostly
+                short multi-exon GeneMark genes on intron-poor genomes.
 
   ETP, IsoSeq   Pass augustus.hints.fixed.gtf and GeneMark-ETP/genemark.gtf
                 via --gtf so TSEBRA filters AUGUSTUS predictions against the
@@ -53,6 +65,7 @@ def get_tsebra_inputs(wildcards):
         "training_gtf":   augustus_gtf,
         "hintsfile":      augustus_gtf,
         "keep_genes":     augustus_gtf,
+        "anchored_genes": augustus_gtf,
         "genome_fai":     f"output/{sample}/genome.fa.fai",
     }
 
@@ -69,11 +82,15 @@ def get_tsebra_inputs(wildcards):
             "hintsfile":    get_augustus_hintsfile(sample),
         })
     else:
-        # ES / EP / ET — single keep-everything invocation against the
-        # already-filtered GeneMark good set.
+        # ES / EP / ET — single keep-everything invocation. The shell picks
+        # the GeneMark set by the effective mode: the full sorted set
+        # (genemark.f.good.gtf) in ES, the evidence-anchored set
+        # (genemark.f.anchored.gtf) in EP/ET. Both are outputs of
+        # filter_genemark, so listing both adds no extra job.
         inputs.update({
-            "keep_genes": f"output/{sample}/genemark/genemark.f.good.gtf",
-            "hintsfile":  get_augustus_hintsfile(sample),
+            "keep_genes":     f"output/{sample}/genemark/genemark.f.good.gtf",
+            "anchored_genes": f"output/{sample}/genemark/genemark.f.anchored.gtf",
+            "hintsfile":      get_augustus_hintsfile(sample),
         })
 
     return with_mode_decisions(wildcards, inputs)
@@ -150,10 +167,25 @@ rule run_tsebra:
             *)
                 # ES / EP / ET — keep-everything (matches braker.pl). For ES,
                 # genemark.f.good.gtf is the unfiltered sorted set; for EP/ET
-                # it's the filterGenemark.pl-filtered "good" set.
+                # only the evidence-anchored GeneMark genes are merged
+                # (genemark.f.anchored.gtf), never the padded training set.
                 AUG_GENES=$(awk '$3=="gene"{{n++}}END{{print n+0}}' {input.augustus_gtf})
-                KEEP_GENES=$(grep -oE 'gene_id "[^"]+"' {input.keep_genes} | sort -u | wc -l)
-                echo "[INFO] Inputs: AUGUSTUS=$AUG_GENES, GeneMark good=$KEEP_GENES (both forced)" | tee -a {output.tsebra_log}
+                if [ "{params.mode}" = "es" ]; then
+                    GM_SET={input.keep_genes}
+                    GM_LABEL="GeneMark-ES (all)"
+                else
+                    GM_SET={input.anchored_genes}
+                    GM_LABEL="GeneMark evidence-anchored"
+                fi
+                GM_GENES=$( {{ grep -oE 'gene_id "[^"]+"' "$GM_SET" || true; }} | sort -u | wc -l)
+                echo "[INFO] Inputs: AUGUSTUS=$AUG_GENES, $GM_LABEL=$GM_GENES (both forced)" | tee -a {output.tsebra_log}
+
+                # An empty GeneMark set (no anchored genes) is left out: TSEBRA
+                # then only passes the AUGUSTUS genes on.
+                KEEP_ARG={input.augustus_gtf}
+                if [ "$GM_GENES" -gt 0 ]; then
+                    KEEP_ARG="$KEEP_ARG,$GM_SET"
+                fi
 
                 # ES has no hints — only pass --hintfiles if non-empty.
                 HINTS_ARG=""
@@ -162,7 +194,7 @@ rule run_tsebra:
                 fi
 
                 tsebra.py \
-                    --keep_gtf {input.augustus_gtf},{input.keep_genes} \
+                    --keep_gtf "$KEEP_ARG" \
                     $HINTS_ARG \
                     $FILTER_SE_ARG \
                     --cfg $TSEBRA_CFG \
