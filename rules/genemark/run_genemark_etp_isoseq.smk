@@ -344,18 +344,18 @@ YAMLEOF
         fi
 
         # Step 6: Extract hints
+        # BRAKER4's own copy of get_etp_hints.py is used, not the one in
+        # the container, which writes the RNA-Seq hints twice (#133).
         # CRITICAL: --genemark_scripts must point at /opt/ETP/bin (where
         # format_back.pl lives), NOT /opt/ETP/bin/gmes/. See
-        # run_genemark_etp.smk for the full explanation. Also note that
-        # get_etp_hints.py uses >> (append) for output, so the file
-        # must be truncated first to make the rule re-runnable.
+        # run_genemark_etp.smk for the full explanation.
         # get_etp_hints.py probes for proteins.fa in --etp_wdir to detect a
         # valid GeneMark-ETP run. Our isoseq variant writes proteins_isoseq.fa,
         # so symlink the expected name. -f makes the rule re-runnable.
         ln -sf $outDir/proteins_isoseq.fa $outDir/proteins.fa
         ln -sf $outDir/rnaseq/hints/proteins_isoseq.fa $outDir/rnaseq/hints/proteins.fa
         rm -f {output.etp_hints}
-        if get_etp_hints.py \
+        if python3 {script_dir}/get_etp_hints.py \
             --genemark_scripts /opt/ETP/bin \
             --out "$ETP_HINTS_ABS" \
             --etp_wdir $outDir \
@@ -368,8 +368,7 @@ YAMLEOF
 
         # Hard-fail if get_etp_hints.py didn't produce a file. The manual
         # fallback that lived here historically was structurally wrong
-        # (raw nonhc coordinates and only one hintsfile_merged copy
-        # instead of two).
+        # (raw nonhc coordinates).
         if [ ! -s {output.etp_hints} ]; then
             echo "[ERROR] get_etp_hints.py failed (exit=$HINTS_EXIT) and produced no hints." >> {log}
             save_debug

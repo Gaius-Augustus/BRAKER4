@@ -11,7 +11,7 @@ The pipeline:
 1. Sort BAM files into etp_data/ directory
 2. Create YAML config for gmetp.pl
 3. Run gmetp.pl with RNA-Seq BAMs + protein FASTA
-4. Extract hints for AUGUSTUS via get_etp_hints.py
+4. Extract hints for AUGUSTUS via scripts/get_etp_hints.py
 
 Key outputs:
 - genemark.gtf: Gene predictions
@@ -43,7 +43,7 @@ Output:
     - hc.gff: HC gene structures
     - etp_hints.gff: Combined hints for AUGUSTUS
 
-Container: GENEMARK_ETP_CONTAINER (same image as BRAKER3_CONTAINER: teambraker/braker3, tag pinned in the Snakefile; contains gmetp.pl, get_etp_hints.py)
+Container: GENEMARK_ETP_CONTAINER (same image as BRAKER3_CONTAINER: teambraker/braker3, tag pinned in the Snakefile; contains gmetp.pl and format_back.pl)
 """
 
 
@@ -432,25 +432,26 @@ YAMLEOF
             touch "$HC_GFF_ABS"
         fi
 
-        # Step 6: Extract hints for AUGUSTUS using get_etp_hints.py
+        # Step 6: Extract hints for AUGUSTUS using scripts/get_etp_hints.py
         echo "Extracting hints for AUGUSTUS..." >> {log}
 
+        # BRAKER4's own copy of get_etp_hints.py is used, not the one in
+        # the container: that one lists rnaseq/hints/hintsfile_merged.gff
+        # twice in its cat command, and join_mult_hints.pl (merge_hints)
+        # then gave every RNA-Seq intron hint twice its multiplicity
+        # (#133). The copy writes the file once.
+        #
         # CRITICAL: --genemark_scripts must point at /opt/ETP/bin (where
-        # format_back.pl lives), NOT /opt/ETP/bin/gmes/. The wrong path
-        # silently triggers ScriptNotFound inside get_etp_hints.py and
-        # falls through to the manual fallback below, which produces a
-        # subtly wrong hintsfile (raw nonhc coordinates that should have
-        # been transformed via nonhc.trace by format_back.pl, plus only
-        # one copy of hintsfile_merged.gff instead of two). On the
+        # format_back.pl lives), NOT /opt/ETP/bin/gmes/. With the wrong
+        # path the script stops with ScriptNotFound. A manual fallback
+        # that lived here historically then wrote a subtly wrong
+        # hintsfile (raw nonhc coordinates that should have been
+        # transformed via nonhc.trace by format_back.pl). On the
         # athaliana ETP benchmark this silent fallback cost ~3pp of
         # locus-level sensitivity vs native braker.pl. Match braker.pl's
         # GeneMark_PATH which resolves to /opt/ETP/bin in the container.
-        #
-        # Note: get_etp_hints.py uses >> (append) for ALL its output
-        # writes, so any leftover file from a previous attempt would
-        # be appended to. Truncate first to make the rule re-runnable.
         rm -f {output.etp_hints}
-        if get_etp_hints.py \
+        if python3 {script_dir}/get_etp_hints.py \
             --genemark_scripts /opt/ETP/bin \
             --out "$ETP_HINTS_ABS" \
             --etp_wdir $outDir \

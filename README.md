@@ -1847,6 +1847,10 @@ ProtHint's bundled Spaln dispatcher (`bin/run_spliced_alignment.pl`, Perl ithrea
 
 `scripts/make_prothint_shadow.sh <dest>` builds a symlinked copy of the container's `/opt/ETP/bin` tree in which two files are replaced: ProtHint's `run_spliced_alignment.pl` by `spaln_dispatcher.py`, and GeneMark-ETP's `super.pl` by a copy patched with `sed` at run time (#110: it wrote the number of introns where `parse_set.pl` expects the number of exons, which made `gmhmme3` stop with "negative argument in LOG function" on genomes with few multi-intron genes). The `run_prothint`, `run_prothint_iter2`, `run_genemark_etp`, and `run_genemark_etp_isoseq` rules build this shadow tree next to their output directory (`<outdir>.bin`), run `prothint.py` / `gmetp.pl` from it, log an `[INFO]` line on success (or a `[WARNING]` and fall back to the container's own ProtHint if the shadow cannot be built), and remove the shadow tree when the rule finishes.
 
+### RNA-Seq hints of GeneMark-ETP were written twice (issue #133)
+
+`get_etp_hints.py` in the braker3 container collects the AUGUSTUS hints of a GeneMark-ETP run. Its `cat` command lists `rnaseq/hints/hintsfile_merged.gff` twice, so `join_mult_hints.pl` in the `merge_hints` rule gave every RNA-Seq intron hint in `hintsfile.gff` twice its multiplicity (`mult`) in ETP, IsoSeq and dual mode. `braker.pl` does the same. BRAKER4 now runs its own copy, `scripts/get_etp_hints.py`, which writes the file once; `mult` of an RNA-Seq intron hint is then the multiplicity that the `bam2hints` step of GeneMark-ETP reported. The protein hints were not affected. AUGUSTUS multiplies the bonus of a hint by its multiplicity, and TSEBRA adds up weight times multiplicity over the supporting hints, so gene sets of runs before and after this change can differ slightly.
+
 ### Snakemake Version
 
 Developed and tested with:
