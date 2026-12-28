@@ -17,7 +17,7 @@ def _get_merge_hints_inputs(wildcards):
         # Dual mode: hints of the single combined GeneMark-ETP run
         inputs['etp_hints'] = f"output/{sample}/etp_hints_isoseq.gff"
     if mode in ('etp', 'isoseq'):
-        # ETP/IsoSeq mode: hints of the GeneMark-ETP run, collected by scripts/get_etp_hints.py
+        # ETP/IsoSeq mode: hints come from GeneMark-ETP's get_etp_hints.py
         inputs['etp_hints'] = f"output/{sample}/etp_hints.gff"
     elif mode == 'dual':
         has_rnaseq = any([types[k] for k in ['has_bam', 'has_fastq', 'has_sra', 'has_varus']])

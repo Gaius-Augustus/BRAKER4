@@ -336,7 +336,7 @@ Consult your HPC administrator if Singularity is not available. BRAKER4 will aut
 
 | Container | Image | Size | Used for |
 | --- | --- | --- | --- |
-| Main BRAKER | `teambraker/braker3:v3.1.6` | 2.2 GB | GeneMark-ES/ET/EP/ETP, AUGUSTUS, ProtHint, DIAMOND, TSEBRA, compleasm, HISAT2, samtools, SRA toolkit, minimap2, getAnnoFastaFromJoingenes — most rules in the pipeline |
+| Main BRAKER | `teambraker/braker3:v3.1.7` | 2.2 GB | GeneMark-ES/ET/EP/ETP, AUGUSTUS, ProtHint, DIAMOND, TSEBRA, compleasm, HISAT2, samtools, SRA toolkit, minimap2, getAnnoFastaFromJoingenes — most rules in the pipeline |
 | RepeatModeler/Masker | `dfam/tetools:2.01` | 1.2 GB | RepeatModeler2 + RepeatMasker + TRF (only when `masking_tool = repeatmasker`, default) |
 | Red | `quay.io/biocontainers/red:2018.09.10--h9948957_3` | 13 MB | Red repeat detector (only when `masking_tool = red`) |
 | BUSCO | `ezlabgva/busco:v6.1.0_cv2` | 801 MB | BUSCO completeness assessment |
@@ -520,7 +520,7 @@ augustus_config_path = augustus_config
 [containers]
 # Replace any docker:// URI with an absolute path to a local .sif file to
 # avoid pulling the image at runtime. All keys are optional (defaults shown).
-braker3_image = docker://teambraker/braker3:v3.1.6
+braker3_image = docker://teambraker/braker3:v3.1.7
 minimap2_image = docker://katharinahoff/minimap-minisplice:v0.1
 minisplice_image = docker://katharinahoff/minimap-minisplice:v0.1
 red_image = docker://quay.io/biocontainers/red:2018.09.10--h9948957_3
@@ -1849,7 +1849,7 @@ ProtHint's bundled Spaln dispatcher (`bin/run_spliced_alignment.pl`, Perl ithrea
 
 ### RNA-Seq hints of GeneMark-ETP were written twice (issue #133)
 
-`get_etp_hints.py` in the braker3 container collects the AUGUSTUS hints of a GeneMark-ETP run. Its `cat` command lists `rnaseq/hints/hintsfile_merged.gff` twice, so `join_mult_hints.pl` in the `merge_hints` rule gave every RNA-Seq intron hint in `hintsfile.gff` twice its multiplicity (`mult`) in ETP, IsoSeq and dual mode. `braker.pl` does the same. BRAKER4 now runs its own copy, `scripts/get_etp_hints.py`, which writes the file once; `mult` of an RNA-Seq intron hint is then the multiplicity that the `bam2hints` step of GeneMark-ETP reported. The protein hints were not affected. AUGUSTUS multiplies the bonus of a hint by its multiplicity, and TSEBRA adds up weight times multiplicity over the supporting hints, so gene sets of runs before and after this change can differ slightly.
+`get_etp_hints.py` in the braker3 images up to v3.1.6 lists `rnaseq/hints/hintsfile_merged.gff` twice, so every RNA-Seq intron hint in `hintsfile.gff` had twice its multiplicity (`mult`) in ETP, IsoSeq and dual mode. This is fixed in `teambraker/braker3:v3.1.7`. If you set an older `braker3_image` in `config.ini`, the hints are doubled again. The protein hints were not affected. On *A. thaliana* in ETP mode, sensitivity against Araport11 was 0.1 to 0.2 points higher at every level after the fix, and specificity was the same or up to 0.2 points lower.
 
 ### Snakemake Version
 
