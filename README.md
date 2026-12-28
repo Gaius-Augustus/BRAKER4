@@ -336,7 +336,7 @@ Consult your HPC administrator if Singularity is not available. BRAKER4 will aut
 
 | Container | Image | Size | Used for |
 | --- | --- | --- | --- |
-| Main BRAKER | `teambraker/braker3:v3.1.6` | 2.2 GB | GeneMark-ES/ET/EP/ETP, AUGUSTUS, ProtHint, DIAMOND, TSEBRA, compleasm, HISAT2, samtools, SRA toolkit, minimap2, getAnnoFastaFromJoingenes — most rules in the pipeline |
+| Main BRAKER | `teambraker/braker3:v3.1.7` | 2.2 GB | GeneMark-ES/ET/EP/ETP, AUGUSTUS, ProtHint, DIAMOND, TSEBRA, compleasm, HISAT2, samtools, SRA toolkit, minimap2, getAnnoFastaFromJoingenes — most rules in the pipeline |
 | RepeatModeler/Masker | `dfam/tetools:2.01` | 1.2 GB | RepeatModeler2 + RepeatMasker + TRF (only when `masking_tool = repeatmasker`, default) |
 | Red | `quay.io/biocontainers/red:2018.09.10--h9948957_3` | 13 MB | Red repeat detector (only when `masking_tool = red`) |
 | BUSCO | `ezlabgva/busco:v6.1.0_cv2` | 801 MB | BUSCO completeness assessment |
@@ -520,7 +520,7 @@ augustus_config_path = augustus_config
 [containers]
 # Replace any docker:// URI with an absolute path to a local .sif file to
 # avoid pulling the image at runtime. All keys are optional (defaults shown).
-braker3_image = docker://teambraker/braker3:v3.1.6
+braker3_image = docker://teambraker/braker3:v3.1.7
 minimap2_image = docker://katharinahoff/minimap-minisplice:v0.1
 minisplice_image = docker://katharinahoff/minimap-minisplice:v0.1
 red_image = docker://quay.io/biocontainers/red:2018.09.10--h9948957_3
@@ -1846,6 +1846,10 @@ The `set +e` approach is safe because the rule explicitly checks for the expecte
 ProtHint's bundled Spaln dispatcher (`bin/run_spliced_alignment.pl`, Perl ithreads + `Thread::Queue` + `MCE::Mutex`) can hang forever after the last `Enqueueing pair ... (99.9%)` line, with no further progress and no error. BRAKER4 replaces it with `scripts/spaln_dispatcher.py`, a drop-in CLI-compatible dispatcher that runs one process group per batch from a single-threaded Python process instead of Perl threads. A watchdog kills a batch whose processes use no CPU for 1800 s (configurable via the `BRAKER4_SPALN_STALL_TIMEOUT` environment variable in seconds; `0` disables the watchdog), retries that batch once, and then skips it (up to 100 pairs) with a `WARNING` in the ProtHint log rather than hanging. Batch outputs are written in batch order. Spaln can also loop forever on a single protein/gene pair at 100% CPU ([ProtHint issue #14](https://github.com/gatech-genemark/ProtHint/issues/14)), which the CPU watchdog cannot see. A second limit kills a batch that runs longer than 7200 s wall-clock (`BRAKER4_SPALN_BATCH_TIMEOUT`, seconds; `0` disables it) and skips it without retry; the `WARNING` names the gene and protein that were being aligned.
 
 `scripts/make_prothint_shadow.sh <dest>` builds a symlinked copy of the container's `/opt/ETP/bin` tree in which two files are replaced: ProtHint's `run_spliced_alignment.pl` by `spaln_dispatcher.py`, and GeneMark-ETP's `super.pl` by a copy patched with `sed` at run time (#110: it wrote the number of introns where `parse_set.pl` expects the number of exons, which made `gmhmme3` stop with "negative argument in LOG function" on genomes with few multi-intron genes). The `run_prothint`, `run_prothint_iter2`, `run_genemark_etp`, and `run_genemark_etp_isoseq` rules build this shadow tree next to their output directory (`<outdir>.bin`), run `prothint.py` / `gmetp.pl` from it, log an `[INFO]` line on success (or a `[WARNING]` and fall back to the container's own ProtHint if the shadow cannot be built), and remove the shadow tree when the rule finishes.
+
+### RNA-Seq hints of GeneMark-ETP were written twice (issue #133)
+
+`get_etp_hints.py` in the braker3 images up to v3.1.6 lists `rnaseq/hints/hintsfile_merged.gff` twice, so every RNA-Seq intron hint in `hintsfile.gff` had twice its multiplicity (`mult`) in ETP, IsoSeq and dual mode. This is fixed in `teambraker/braker3:v3.1.7`. If you set an older `braker3_image` in `config.ini`, the hints are doubled again. The protein hints were not affected. On *A. thaliana* in ETP mode, sensitivity against Araport11 was 0.1 to 0.2 points higher at every level after the fix, and specificity was the same or up to 0.2 points lower.
 
 ### Snakemake Version
 
